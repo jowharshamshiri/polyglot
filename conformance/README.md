@@ -1,10 +1,36 @@
 # Conformance
 
-`run.sh` runs polyglot on <the cases> and fails if one gives another result. It needs an installed Rattle toolchain
-0.33.440.
+`run.sh` makes polyglot's data files from Unicode CLDR, and compares polyglot with ICU, as Node.js has it. `run.sh --files` only makes the files. It needs an installed Rattle
+toolchain 0.33.440, `curl`, `unzip` and, for the comparison, a Node.js with ICU 78. None of this folder is part of the can.
 
-| File | Cases | From |
-|---|---|---|
-| <file> | <count> | <address, version and date> |
+| | |
+|---|---|
+| `languages.txt` | The languages that files are made for |
+| `fetch.sh` | Downloads CLDR, checked by SHA-256, and keeps what `make/` reads |
+| `make/` | Makes the files. It stops at anything in CLDR that it does not expect, and reads back each text that it writes |
+| `record/` | The cases: what Node.js gives for each |
+| `src/` | Compares, and prints each case that has another answer |
 
-`SHA256SUMS` pins each file. None of this folder is part of the can.
+## What is compared
+
+Each locale of the languages that Node.js has too, 294: 15 to 27 numbers in each notation, style and way to show a sign; 11 currencies in 4 ways; 45 units and 5 pairs of units in 3 widths; ranges;
+the plurals of 136 numbers; lists; and times from now. In English also every rounding mode with digits after the decimal sign, significant digits, both, and 14 increments. Then the
+canonical, longest and shortest form of 12,982 tags: each alias and each likely subtag of CLDR, and some made to be difficult.
+
+**Node.js has CLDR 48.2, and polyglot 49.0.0.** So the comparison is made with files of CLDR 48.2.3, which `make/` makes in the same way. Then what differs is the code and not the data.
+
+## What differs
+
+| How often | Why |
+|---|---|
+| 2,785 | **Signs of one currency used for others.** Some locales have a pattern or signs for the currency of their region: `€1.00` in European English, `1$00` for the escudo of Cape Verde. ICU uses them for every currency there, as in `1234$50 US$`, or with the root's signs in place of the locale's |
+| 976 | **The currency twice.** In the same locales ICU writes `US$ 1,00 US dollars` |
+| 746 | **Parts of a range.** The text is the same, but ICU's list of parts is one character off after a space that it puts between a currency's letters and the digits |
+| 44 | **The name of a currency beside a shortened number.** For -1234, ICU takes the Russian form of 1234, `1,2 тыс. доллара США`; for 1200, and always in polyglot, it is `долларов` |
+| 1 | **Ranges in European Portuguese.** ICU finds no rules for `pt-PT` and polyglot takes those of `pt` |
+| 18 | **Tags without a language.** `und-CW` is `pap` at its shortest by UTS #35, and stays as it is in ICU |
+| 4 | **Aliases** that ICU has otherwise than CLDR's JSON |
+| 2 | **The unknown region `ZZ`,** which ICU removes from a tag when it shortens it |
+| 2 | **ICU's own:** it makes `-u-va-posix` of the variant `posix`, and refuses a private part that begins with `lvariant` |
+
+`src/main.rt` knows these by locale and option. Anything else fails the run.

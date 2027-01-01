@@ -44,7 +44,9 @@ const LANGUAGE: &str = "cs|=cs|
 cs|compact/latn/long/3/few=0 tisíce
 cs|compact/latn/long/3/many=0 tisíce
 cs|compact/latn/long/3/other=0 tisíc
+cs|currency/EUR/name=euro
 cs|currency/USD/many=amerického dolaru
+cs|currency/USD/one=americký dolar
 cs|currency/USD/other=amerických dolarů
 cs|plural/cardinal=one:i = 1 and v = 0;few:i = 2..4 and v = 0;many:v != 0
 cs|symbol/latn/decimal=,
@@ -93,7 +95,7 @@ en|symbol/latn/minusSign=-
 en|symbol/latn/nan=NaN
 en|symbol/latn/percentSign=%
 en|symbol/latn/plusSign=+
-en|unit/long/hour/one={0} hour
+en|unit/long/hour/one={0} hr
 en|unit/long/kilometer/one={0} kilometer
 en|unit/long/kilometer/other={0} kilometers
 en|unit/long/per={0} per {1}
@@ -364,6 +366,9 @@ fn numbers_are_rounded_as_asked() {
     }
     let step = |increment: u32, text: &str| to(Precision { increment, ..fixed(2) }, text);
     assert!(step(5, "1.025") == "1.05" && step(5, "1.02") == "1.00" && step(25, "1.13") == "1.25" && step(50, "1.74") == "1.50");
+    // In the middle between two multiples, and not after a last digit of 5.
+    let middle = Precision { increment: 50, mode: RoundingMode::HalfTruncate, ..fixed(2) };
+    assert!(to(middle, "1.25") == "1.00" && to(middle, "1.2501") == "1.50" && to(middle, "1.75") == "1.50");
     let significant = |least: u32, most: u32, text: &str| to(Precision { significant: Some((least, most)), ..Precision::new() }, text);
     assert!(significant(1, 3, "123456") == "123000" && significant(3, 3, "1") == "1.00" && significant(3, 3, "0") == "0.00");
     assert!(significant(2, 2, "0.000996") == "0.0010" && significant(1, 2, "99.6") == "100");
@@ -396,7 +401,7 @@ fn a_numbering_system_can_be_asked_for() {
     let format = NumberFormat::new(&language.locale("fa").unwrap(), &shared);
     assert!(format.format(&number("12")) == "۱۲");
     assert!(format.clone().numbering_system("latn").format(&number("12")) == "12");
-    assert!(format.numbering_system("none").format(&number("12")) == "۱۲");
+    assert!(format.numbering_system("none").format(&number("1.2")) == "۱٫۲");
 }
 
 #[test]
@@ -438,6 +443,7 @@ fn currencies_stand_where_the_language_has_them() {
     assert!(of("en-GB", "USD", CurrencyDisplay::NarrowSymbol, false, "1") == "currency=$|integer=1|decimal=.|fraction=00");
     assert!(of("en", "USD", CurrencyDisplay::Name, false, "1") == "integer=1|decimal=.|fraction=00|literal= |currency=US dollars");
     assert!(of("en", "XYZ", CurrencyDisplay::Name, false, "1") == "integer=1|decimal=.|fraction=00|literal= |currency=XYZ");
+    assert!(of("cs", "EUR", CurrencyDisplay::Name, false, "1") == "integer=1|decimal=,|fraction=00|literal= |currency=euro");
     // One currency with a pattern of its own.
     assert!(of("en", "CHF", CurrencyDisplay::Symbol, false, "1") == "integer=1|decimal=.|fraction=00|literal=\u{a0}|currency=CHF");
 }
@@ -454,7 +460,7 @@ fn percentages_and_units_have_their_words() {
     assert!(of(unit("kilometer", Width::Long), "1.5") == "integer=1|decimal=.|fraction=5|literal= |unit=kilometers");
     assert!(of(unit("kilometer", Width::Short), "1") == "integer=1|literal= |unit=km");
     assert!(of(unit("kilometer-per-second", Width::Long), "2") == "integer=2|literal= |unit=kilometers per second");
-    assert!(of(unit("kilometer-per-hour", Width::Long), "1") == "integer=1|literal= |unit=kilometer per hour");
+    assert!(of(unit("kilometer-per-hour", Width::Long), "1") == "integer=1|literal= |unit=kilometer per hr");
     assert!(of(unit("parsec", Width::Long), "1") == "integer=1|literal= |unit=parsec");
 }
 
@@ -540,7 +546,7 @@ fn times_from_now_have_words_where_there_are_some() {
     };
     assert!(of(true, "-1") == "literal=yesterday" && of(true, "-0") == "literal=today" && of(true, "1") == "literal=in |integer=1|literal= day");
     assert!(of(false, "-1") == "integer=1|literal= day ago" && of(false, "-0") == "integer=0|literal= days ago");
-    assert!(of(true, "10") == "literal=in |integer=10|literal= days" && of(true, "-1.5") == "integer=1|decimal=.|fraction=5|literal= days ago");
+    assert!(of(true, "10") == "literal=in |integer=10|literal= days" && of(true, "-10") == "integer=10|literal= days ago" && of(true, "-1.5") == "integer=1|decimal=.|fraction=5|literal= days ago");
 }
 
 #[test]

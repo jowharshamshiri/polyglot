@@ -36,36 +36,38 @@ const range = (tag, name, options, pairs) => {
 };
 const PAIRS = [["1", "2"], ["3", "5"], ["3", "3"], ["-3", "5"], ["-5", "-3"], ["1000", "2000"], ["1000", "3000000"]];
 
-// How numbers are rounded, which no language changes.
+// How numbers are rounded, which no language changes: once, with the locales that `en` is among.
 const ROUNDED = ["0", "-0", "0.5", "1.5", "2.5", "-0.5", "-1.5", "-2.5", "1.25", "1.35", "-1.25", "0.05", "0.0049", "9.995", "99.5", "999.95", "1234.5678",
   "-1234.5678", "0.000123456", "12345678901234567890", "1e21", "5e-7", "1.005", "62.5", "-87.5", "100", "1000", "1050"];
 const digits = (name, options) => {
   const format = new Intl.NumberFormat("en", { useGrouping: false, ...options });
   for (const value of ROUNDED) line("digits", "en", name, value, joined(format.formatToParts(value)));
 };
-for (const mode of ["ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"]) {
-  for (const most of [0, 1, 2, 5]) digits(`mode=${mode} fraction=0-${most}`, { roundingMode: mode, minimumFractionDigits: 0, maximumFractionDigits: most });
-  for (const most of [1, 2, 3, 21]) digits(`mode=${mode} significant=1-${most}`, { roundingMode: mode, maximumSignificantDigits: most });
-  for (const step of [2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000]) {
-    for (const most of [0, 2]) {
-      digits(`mode=${mode} fraction=${most}-${most} step=${step}`,
-        { roundingMode: mode, minimumFractionDigits: most, maximumFractionDigits: most, roundingIncrement: step });
+if (tags.includes("en")) {
+  for (const mode of ["ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"]) {
+    for (const most of [0, 1, 2, 5]) digits(`mode=${mode} fraction=0-${most}`, { roundingMode: mode, minimumFractionDigits: 0, maximumFractionDigits: most });
+    for (const most of [1, 2, 3, 21]) digits(`mode=${mode} significant=1-${most}`, { roundingMode: mode, maximumSignificantDigits: most });
+    for (const step of [2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000]) {
+      for (const most of [0, 2]) {
+        digits(`mode=${mode} fraction=${most}-${most} step=${step}`,
+          { roundingMode: mode, minimumFractionDigits: most, maximumFractionDigits: most, roundingIncrement: step });
+      }
     }
   }
-}
-for (const [least, most] of [[1, 1], [2, 4], [3, 3], [5, 8]]) {
-  digits(`significant=${least}-${most}`, { minimumSignificantDigits: least, maximumSignificantDigits: most });
-  digits(`significant=${least}-${most} strip`, { minimumSignificantDigits: least, maximumSignificantDigits: most, trailingZeroDisplay: "stripIfInteger" });
-  for (const [low, high] of [[0, 0], [0, 2], [2, 2], [1, 4]]) {
-    for (const priority of ["morePrecision", "lessPrecision"]) {
-      digits(`significant=${least}-${most} fraction=${low}-${high} priority=${priority}`, { roundingPriority: priority,
-        minimumSignificantDigits: least, maximumSignificantDigits: most, minimumFractionDigits: low, maximumFractionDigits: high });
+  for (const [least, most] of [[1, 1], [2, 4], [3, 3], [5, 8]]) {
+    digits(`significant=${least}-${most}`, { minimumSignificantDigits: least, maximumSignificantDigits: most });
+    digits(`significant=${least}-${most} strip`, { minimumSignificantDigits: least, maximumSignificantDigits: most, trailingZeroDisplay: "stripIfInteger" });
+    for (const [low, high] of [[0, 0], [0, 2], [2, 2], [1, 4]]) {
+      for (const priority of ["morePrecision", "lessPrecision"]) {
+        digits(`significant=${least}-${most} fraction=${low}-${high} priority=${priority}`, { roundingPriority: priority,
+          minimumSignificantDigits: least, maximumSignificantDigits: most, minimumFractionDigits: low, maximumFractionDigits: high });
+      }
     }
   }
+  for (const least of [1, 2, 5, 21]) digits(`integer=${least}`, { minimumIntegerDigits: least });
+  digits("fraction=2-2 strip", { minimumFractionDigits: 2, maximumFractionDigits: 2, trailingZeroDisplay: "stripIfInteger" });
+  digits("fraction=3-7", { minimumFractionDigits: 3, maximumFractionDigits: 7 });
 }
-for (const least of [1, 2, 5, 21]) digits(`integer=${least}`, { minimumIntegerDigits: least });
-digits("fraction=2-2 strip", { minimumFractionDigits: 2, maximumFractionDigits: 2, trailingZeroDisplay: "stripIfInteger" });
-digits("fraction=3-7", { minimumFractionDigits: 3, maximumFractionDigits: 7 });
 
 for (const tag of tags) {
   number(tag, "plain", {}, VALUES.concat(LARGE));

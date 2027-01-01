@@ -16,6 +16,8 @@ pub enum DataError {
 }
 
 impl Display for DataError {
+    ghost shows = { λ _. Some specs.any_text };
+
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             DataError::NotAFile => "this is no data file of polyglot",
@@ -38,6 +40,8 @@ pub enum TagError {
 }
 
 impl Display for TagError {
+    ghost shows = { λ _. Some specs.any_text };
+
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             TagError::Malformed => "this is no language tag",

@@ -82,6 +82,8 @@ pub struct Part {
 }
 
 impl Display for Part {
+    ghost shows = { λ _. Some specs.any_text };
+
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(&self.text)
     }

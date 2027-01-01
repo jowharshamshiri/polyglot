@@ -103,3 +103,18 @@ pub fn words(locale: &Locale<'_>, shared: &Shared, value: &Decimal, items: &[&st
     let times = RelativeFormat::new(locale, NumberFormat::new(locale, shared), Width::Short, true);
     (list.format(items), list.format_to_parts(items).len(), times.format(value, TimeUnit::Day), times.format_to_parts(value, TimeUnit::Week).len())
 }
+
+// README.md's examples, as they stand there.
+
+/// A price in euros, as `1.234,50 €` in German and `€۱٬۲۳۴٫۵۰` in Persian with its own digits.
+pub fn price(shared: &Shared, language: &Language, name: &str, amount: &str) -> Option<String> {
+    let locale = language.locale(name)?;
+    let style = Style::Currency { code: String::from("EUR"), display: CurrencyDisplay::Symbol, is_accounting: false };
+    let precision = Precision { fraction: (2, 2), ..Precision::new() };
+    Some(NumberFormat::new(&locale, shared).style(style).precision(precision).format(&Decimal::parse(amount)?))
+}
+
+/// The file to read and the locale in it for a tag, as `zh` and `zh-Hant` for `zh-TW`. None if there is no data for the language.
+pub fn language_for(shared: &Shared, text: &str) -> Result<Option<Found>, TagError> {
+    Ok(shared.find(&shared.canonical(&Tag::parse(text)?)))
+}

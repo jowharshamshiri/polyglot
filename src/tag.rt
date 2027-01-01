@@ -552,6 +552,8 @@ fn write_entries(entries: &[(String, String)], out: &mut String) {
 }
 
 impl Display for Tag {
+    ghost shows = { λ _. Some specs.any_text };
+
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(&self.text())
     }
