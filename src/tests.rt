@@ -134,7 +134,10 @@ en|date/gregory/join/long={1} 'at' {0}
 en|date/gregory/join/medium={1}, {0}
 en|date/gregory/join/short={1}, {0}
 en|date/gregory/link={1}, {0}
-en|date/gregory/skeletons=Bh E H HHmmZ Hm Hms Hmv M MMMd d h hm hms hmv m ms s v y yMMM yMMMMEEEEd yMMMd yMd
+en|date/gregory/append/Era={0} {1}
+en|date/gregory/has/G=G
+en|date/gregory/has/Gy=y G
+en|date/gregory/skeletons=G Gy Bh E H HHmmZ Hm Hms Hmv M MMMd d h hm hms hmv m ms s v y yMMM yMMMMEEEEd yMMMd yMd
 en|date/gregory/style/full=EEEE, MMMM d, y
 en|date/gregory/style/short=M/d/yy
 en|date/gregory/time/full=h:mm:ss a zzzz
@@ -145,7 +148,17 @@ en|day/format/abbreviated/tue=Tue
 en|day/format/wide/tue=Tuesday
 en|day/stand-alone/abbreviated/tue=Tue
 en|day/stand-alone/wide/tue=Tuesday
+en|era/gregory/abbreviated/0=BC
+en|era/gregory/abbreviated/1=AD
+en|era/islamic/abbreviated/0=AH
+en|era/islamic/abbreviated/1=BH
+en|era/japanese/abbreviated/236=Reiwa
 en|era/persian/abbreviated/0=AP
+ja|=ja|
+ja|date/generic/style/long=Gy年M月d日
+ja|date/generic/style/short=Gy/M/d
+ja|era/japanese/abbreviated/235=平成
+ja|era/japanese/abbreviated/236=令和
 en|field/month=month
 en|month/gregory/format/abbreviated/1=Jan
 en|month/gregory/format/abbreviated/2=Feb
@@ -931,4 +944,40 @@ fn a_code_has_a_long_and_a_short_name() {
     assert!(short.script("Latn") == Some("Latin") && long.calendar("persian") == Some("Persian Calendar") && long.calendar("roc").is_none());
     // Where a region says that there is no short name, the long one stands.
     assert!(Names::new(&file.locale("en-GB").unwrap(), Width::Short).region("US") == Some("United States"));
+}
+
+#[test]
+#[partial]
+fn years_count_from_an_emperor_or_the_hijra() {
+    let (shared, language) = (shared(), language());
+    let of = |name: &str, calendar: Calendar, style: DateStyle, era: u8, year: i32| {
+        let locale = language.locale(name).unwrap();
+        DateFormat::of_styles(&locale, &shared, calendar, HourCycle::H23, Some(style), None).format(&Shown { era, year, ..evening() })
+    };
+    // The first year has a sign of its own, but where it stands without that for a year, and in other calendars and languages.
+    assert!(of("ja", Calendar::Japanese, DateStyle::Long, 236, 1) == "令和元年1月5日" && of("ja", Calendar::Japanese, DateStyle::Long, 236, 11) == "令和11年1月5日");
+    assert!(of("ja", Calendar::Japanese, DateStyle::Short, 236, 1) == "令和1/1/5" && of("ja", Calendar::Islamic, DateStyle::Long, 0, 1) == "01年1月5日");
+    let named = |calendar: Calendar, era: u8, year: i32| {
+        let fields = Fields { year: Some(Form::Numeric), era: Some(Form::Short), ..Fields::none() };
+        DateFormat::of_fields(&language.locale("en").unwrap(), &shared, calendar, HourCycle::H23, fields).format(&Shown { era, year, ..evening() })
+    };
+    assert!(named(Calendar::Japanese, 236, 1).contains("Reiwa") && named(Calendar::Islamic, 0, 1448).contains("AH") && named(Calendar::Islamic, 1, 5).contains("BH"));
+    // Before the emperors that have a number, the eras are those of the Gregorian calendar; nowhere else.
+    assert!(named(Calendar::Japanese, 1, 1867).contains("AD") && named(Calendar::Roc, 1, 116).contains("1") && !named(Calendar::Roc, 1, 116).contains("AD"));
+}
+
+#[test]
+#[partial]
+fn a_range_from_one_era_to_another_names_them() {
+    let (shared, language) = (shared(), language());
+    let of = |fields: Fields| {
+        let format = DateFormat::of_fields(&language.locale("en").unwrap(), &shared, Calendar::Gregorian, HourCycle::H23, fields);
+        format.format_range(&Shown { era: 0, year: 44, month: 3, day: 15, ..evening() }, &Shown { era: 1, year: 1914, month: 8, day: 19, ..evening() })
+    };
+    let (year, month, day) = (Some(Form::Numeric), Some(Form::Short), Some(Form::Numeric));
+    let none = Fields::none();
+    assert!(of(Fields { year, ..none }) == "44 BC – 1914 AD" && of(Fields { year, month, day, ..none }) == "3 15, 44 BC – 8 19, 1914 AD");
+    // A day or an hour alone has the whole date, and a month, with a day or without, stays as it is.
+    assert!(of(Fields { day, ..none }) == "3/15/44 BC – 8/19/1914 AD" && of(Fields { hour: Some(Form::Numeric), ..none }) == "3/15/44 BC, 22 – 8/19/1914 AD, 22");
+    assert!(of(Fields { month, day, ..none }) == "3 15 – 8 19" && of(Fields { month, ..none }) == "3 – 8");
 }

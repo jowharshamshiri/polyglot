@@ -37,7 +37,7 @@ conformance/run.sh --files      # downloads CLDR, and writes conformance/data/fi
 
 `conformance/languages.txt` lists the languages: Arabic, Chinese, Czech, Danish, Dutch, English, French, German, Hebrew, Hindi, Indonesian, Italian,
 Japanese, Korean, Persian, Polish, Portuguese, Russian, Spanish, Swedish, Thai, Turkish, Ukrainian and Vietnamese. For another of CLDR's languages, add a
-line and run it again. The files take 56 to 159 KB a language and 211 KB for `shared`: 2.4 MB for all. What a language calls
+line and run it again. The files take 58 to 171 KB a language and 211 KB for `shared`: 2.4 MB for all. What a language calls
 the languages, regions, scripts and calendars of the world is in a file of its own, `names/de`, of 21 to 61 KB, 0.7 MB for all: only `Names` reads it. They are under the Unicode licence, so give `NOTICE` with them.
 
 To go from what a user asks for to a language:
@@ -107,13 +107,13 @@ numbers, `Precision::compact()`.
 
 **Dates.** `DateFormat` writes the fields of a `Shown`, which are in their calendar already: polyglot converts no dates and knows no time zones. The can `almanac` has the
 Gregorian and the Persian calendar, and the can `sundial` the zones. The years of the Buddhist calendar are the Gregorian's and 543, and those of Taiwan's the Gregorian's less 1911: you count them yourself, and the
-months and days are the same. `of_styles` writes a whole date or time as the language does; `of_fields` writes what you choose, in the language's own order and with its signs. Both look for the language's pattern,
+months and days are the same. Those of `Japanese` are an emperor's, whose number is the era: 236 for Reiwa, from 1 May 2019 on, 235 for Heisei, from 8 January 1989, and so back to 232 for Meiji, from 23 October 1868. `of_styles` writes a whole date or time as the language does; `of_fields` writes what you choose, in the language's own order and with its signs. Both look for the language's pattern,
 which takes up to 50 times as long as writing a date: a program that cannot keep the format can keep `pattern()`, and make the format again by `of_pattern`. `Calendar` is
-`Gregorian`, `Buddhist`, `Persian` or `Roc`.
+`Gregorian`, `Buddhist`, `Persian`, `Roc`, `Japanese` or `Islamic`, whichever way the months of the last are counted.
 
 **Names of time zones** are by the time that clocks show, `Central European Summer Time`, by the place, `Germany Time`, or the offset, `GMT+1`, where a language has no such name.
 
-**Ranges of dates** say once what both have: `Jan 5 – 9, 2027`.
+**Ranges of dates** say once what both have: `Jan 5 – 9, 2027`. One from an era to another names both: `44 BC – 1914 AD`.
 
 **Names.** `Names::language` names a tag with its script, region and variants. With `has_dialects`, `de-AT` is `Austrian German`, and otherwise `German (Austria)`. A code without a name gives None, and so does a tag of
 which a part has none; what to show then is yours. The short names are `UK` and `US English`. Read `names/de` with `Language::read`, and take its locale by the same name as in `de`.
@@ -155,7 +155,7 @@ not trust where a file comes from, check it by a hash first.
 - **Nothing beside their results:** the functions allocate, and read and write no file, clock or device (`specs/Allows.antt`).
 
 **Only tested:** that the answers are CLDR's. The repository's `conformance/` compares polyglot with ICU, the library that most browsers use, as Node.js has it: 649,516 numbers, plurals, lists and
-times from now and 301,644 dates and ranges of dates in 294 locales, the canonical, longest and shortest form of 12,982 tags, and 864,106 names of languages, regions, scripts and calendars. 7,457 answers differ, each for a reason that `conformance/README.md` names. That comparison was made
+times from now and 371,910 dates and ranges of dates in 294 locales, the canonical, longest and shortest form of 12,982 tags, and 864,106 names of languages, regions, scripts and calendars. 7,659 answers differ, each for a reason that `conformance/README.md` names. That comparison was made
 with the texts of CLDR 48.2.3, since no ICU with 49 was there. CLDR 49's own are checked by the program that makes the files: it stops at what it does not expect, and reads each text back.
 
 Rattle is experimental research software: a proof is checked by that toolchain, under the assumptions that the toolchain's proof report

@@ -21,16 +21,22 @@ pub enum Calendar {
     Persian,
     /// The Gregorian with years from 1912 on, as in Taiwan.
     Roc,
+    /// The Gregorian with the years of Japan's emperors since 1868.
+    Japanese,
+    /// That of the moon, whichever way its months are counted: by a table or by sight.
+    Islamic,
 }
 
 impl Calendar {
-    /// Its name in language tags, as `gregory`.
+    /// Its name in language tags, as `gregory`. That of the Islamic one, `islamic`, goes on with how its months are counted, as `islamic-civil`.
     pub fn name(self) -> &'static str {
         match self {
             Calendar::Gregorian => "gregory",
             Calendar::Buddhist => "buddhist",
             Calendar::Persian => "persian",
             Calendar::Roc => "roc",
+            Calendar::Japanese => "japanese",
+            Calendar::Islamic => "islamic",
         }
     }
 }
@@ -38,8 +44,9 @@ impl Calendar {
 /// A moment as the calendar and the clocks of a place show it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown<'a> {
-    /// The number of the era, from 0. The Gregorian calendar has 0 for BC and 1 for AD, and that of Taiwan 0 for the years before 1912. The
-    /// others have 0 alone.
+    /// The number of the era, from 0. The Gregorian calendar has 0 for BC and 1 for AD, that of Taiwan 0 for the years before 1912, and
+    /// the Islamic one 1 for those before the Hijra. Japan's are 232 for Meiji, 233 for Taishō, 234 for Shōwa, 235 for Heisei and 236 for Reiwa, and
+    /// before them the two of the Gregorian calendar. The others have 0 alone.
     pub era: u8,
     /// The year in its era.
     pub year: i32,
@@ -375,6 +382,7 @@ impl<'a> DateFormat<'a> {
                 has_minutes = true;
             }
         }
+        let names_years = self.names_first_years(pattern);
         let mut is_after_second = false;
         for piece in pattern {
             match piece {
@@ -387,7 +395,7 @@ impl<'a> DateFormat<'a> {
                         push(out, PartKind::Literal, symbol(&self.locale, self.shared, &self.system, "decimal"), source);
                     }
                     is_after_second = letter.letter == 's';
-                    if let Some((kind, text)) = self.field(*letter, shown, has_minutes) {
+                    if let Some((kind, text)) = self.field(*letter, shown, has_minutes, names_years) {
                         push(out, kind, &text, source);
                     }
                 }
@@ -425,16 +433,23 @@ impl<'a> DateFormat<'a> {
         self.locale.get(&[start, "/", width, "/", name]).map(String::from)
     }
 
-    fn field(&self, letter: Letter, shown: &Shown<'_>, has_minutes: bool) -> Option<(PartKind, String)> {
+    fn field(&self, letter: Letter, shown: &Shown<'_>, has_minutes: bool, names_years: bool) -> Option<(PartKind, String)> {
         let count = letter.count;
         let (field, _) = meaning(letter)?;
         Some(match field {
             Field::Era => {
                 let era = shown.era.to_string();
-                (PartKind::Era, self.named(&join(&["era/", self.calendar.name()]), count, &era).unwrap_or(era))
+                let mut name = self.named(&join(&["era/", self.calendar.name()]), count, &era);
+                if name.is_none() && self.calendar == Calendar::Japanese {
+                    name = self.named("era/gregory", count, &era);
+                }
+                (PartKind::Era, name.unwrap_or(era))
             }
             Field::Year => {
                 let year = shown.year.unsigned_abs();
+                if year == 1 && names_years {
+                    return Some((PartKind::Year, String::from("元")));
+                }
                 (PartKind::Year, if count == 2 { self.number(year % 100, 2) } else { self.number(year, count) })
             }
             Field::Month => {
@@ -472,6 +487,21 @@ impl<'a> DateFormat<'a> {
             }
             Field::Zone => (PartKind::TimeZoneName, self.zone(letter, &shown.zone)),
         })
+    }
+
+    /// Whether the first year of an era is `元` and no number: in Japanese, where the year has its `年`.
+    fn names_first_years(&self, pattern: &[Piece]) -> bool {
+        if self.calendar != Calendar::Japanese || !self.locale.is_of("ja") {
+            return false;
+        }
+        for piece in pattern {
+            if let Piece::Text(text) = piece {
+                if text.contains('年') {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn month(&self, letter: Letter, month: u8) -> Option<String> {

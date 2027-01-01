@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The calendars, by CLDR's name and that of BCP 47. The first has names of its own, and the patterns of the others are those
 /// of `generic` but for what they have otherwise.
-const CALENDARS: [(&str, &str); 5] =
-    [("gregorian", "gregory"), ("generic", "generic"), ("persian", "persian"), ("buddhist", "buddhist"), ("roc", "roc")];
+const CALENDARS: [(&str, &str); 7] = [("gregorian", "gregory"), ("generic", "generic"), ("persian", "persian"), ("buddhist", "buddhist"),
+    ("roc", "roc"), ("japanese", "japanese"), ("islamic", "islamic")];
 
 const WIDTHS: [&str; 4] = ["full", "long", "medium", "short"];
 
@@ -58,10 +58,14 @@ fn is_known(pattern: &str) -> bool {
     letters(pattern).iter().all(|field| "GyMLEcdaBhHkKmsSzvOZ".contains(field.0))
 }
 
-/// A style's pattern, which some calendars give with the numbering system of a part of it.
+/// A style's pattern, which some calendars give with the numbering system of a part of it. Here that is always the years of Japan's eras in
+/// Japanese, which polyglot writes so by itself.
 fn style_text(value: &Json) -> String {
     match value {
-        Json::Map(_) => spaced(&value.at("_value").text()),
+        Json::Map(_) => {
+            assert!(value.at("_numbers").text() == "y=jpanyear", "a pattern with the numbers {}", value.at("_numbers").text());
+            spaced(&value.at("_value").text())
+        }
         _ => spaced(&value.text()),
     }
 }
@@ -125,7 +129,7 @@ fn patterns(calendar: &Json) -> Texts {
     let intervals = formats.at("intervalFormats");
     for (name, value) in intervals.entries() {
         if name == "intervalFormatFallback" {
-            put(&mut texts, "between".to_string(), &value.text());
+            put(&mut texts, "between".to_string(), &spaced(&value.text()));
         } else if name != "intervalFormatRanges" && !name.contains("alt") && is_known(name) {
             let mut is_used = false;
             for (field, pattern) in value.entries() {
@@ -187,7 +191,9 @@ pub fn resolved(data: &str, locale: &str, texts: &mut Texts) {
         }
         for (from, to) in [("eraNames", "wide"), ("eraAbbr", "abbreviated"), ("eraNarrow", "narrow")] {
             for (number, era) in calendar.at("eras").at(from).entries() {
-                if !number.contains('-') {
+                // The eras of Japan before 1868 are not CLDR's any more.
+                let is_old = name == "japanese" && number.parse::<u32>().is_ok_and(|number| number < 232);
+                if !number.contains('-') && !is_old {
                     put(texts, format!("era/{short}/{to}/{number}"), &era.text());
                 }
             }

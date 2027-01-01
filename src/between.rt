@@ -174,7 +174,17 @@ fn shows(skeleton: &Skeleton, differs: Field) -> bool {
 
 /// How a range is written whose largest difference is in a field, for a format with a pattern.
 pub fn between(patterns: &Patterns<'_>, pattern: &[Piece], differs: Field) -> Between {
-    let whole = skeleton_of(pattern);
+    let mut whole = skeleton_of(pattern);
+    if differs == Field::Era {
+        if whole.letters.len() == 1 && whole.letter(Field::Day).is_some() {
+            // A day alone is then a whole date. A month stays without its year.
+            whole = with(&with(&whole, 'M'), 'y');
+        }
+        if whole.letter(Field::Era).is_none() && whole.letter(Field::Year).is_some() {
+            // The years of two eras say nothing without them.
+            whole = with(&whole, 'G');
+        }
+    }
     // No language has a range for fractions of a second, so such times are both whole.
     let fraction = fraction_of(pattern);
     if !shows(&whole, differs) && !(differs == Field::Fraction && fraction.is_some()) {
@@ -201,6 +211,9 @@ pub fn between(patterns: &Patterns<'_>, pattern: &[Piece], differs: Field) -> Be
             if wanted.letter(field).is_none() {
                 wanted = with(&wanted, letter);
             }
+        }
+        if differs == Field::Era && date.letters.is_empty() {
+            wanted = with(&wanted, 'G');
         }
         return Between::Both(patterns.best_plain(&with_fraction(of_pattern(pattern, wanted), fraction)));
     }

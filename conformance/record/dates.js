@@ -38,7 +38,7 @@ const input = (calendar, moment, zone) => {
   const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(weekday.format(moment));
   const shift = offset.format(moment).match(/GMT(?:([+-])(\d\d):(\d\d))?/);
   const seconds = shift[1] ? (shift[1] === "-" ? -1 : 1) * (shift[2] * 3600 + shift[3] * 60) : 0;
-  const era = { BC: 0, AD: 1, "B.R.O.C.": 0, Minguo: 1 }[part.era] ?? 0;
+  const era = { BC: 0, AD: 1, "B.R.O.C.": 0, Minguo: 1, Meiji: 232, "Taishō": 233, "Shōwa": 234, Heisei: 235, Reiwa: 236 }[part.era] ?? 0;
   const isSummerAt = time => /Summer|Daylight/.test(name.format(time)) ? 1 : 0;
   const isSummer = isSummerAt(moment);
   const half = 184 * 86400000;
@@ -75,6 +75,8 @@ const FRACTIONS = [[FROM + 234, FROM + 256], [FROM + 234, FROM + 567], [FROM, FR
 // Midnight, and after it, have no name of their own, unlike noon.
 const PERIODS = MOMENTS.concat([[at(2027, 0, 5, 0), "UTC"], [at(2027, 0, 5, 0, 30), "UTC"], [at(2027, 0, 5, 12, 30), "UTC"], [at(2027, 0, 5, 3), "UTC"]]);
 const STYLES = ["full", "long", "medium", "short"];
+// The first and the last day of an era, and the first year of each.
+const ERAS = [at(2019, 4, 1, 12), at(2019, 3, 30, 12), at(1989, 0, 8, 12), at(1989, 0, 7, 12), at(1926, 11, 25, 12), at(1912, 6, 30, 12), at(1868, 9, 23, 12)].map(moment => [moment, "UTC"]);
 const two = MOMENTS.slice(0, 2);
 // Each hour of a day, so that every border between its parts is among them.
 const HOURS_OF_DAY = Array.from({ length: 24 }, (_, hour) => [at(2027, 0, 5, hour), "UTC"]);
@@ -87,7 +89,7 @@ const VALUES = {
 const WHOLE = { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" };
 
 for (const tag of tags) {
-  for (const calendar of ["gregory", "persian", "buddhist", "roc"]) {
+  for (const calendar of ["gregory", "persian", "buddhist", "roc", "japanese", "islamic-civil"]) {
     const isFirst = calendar === "gregory";
     for (const dateStyle of STYLES) {
       line(tag, calendar, "", `date=${dateStyle}`, { dateStyle }, MOMENTS);
@@ -101,6 +103,20 @@ for (const tag of tags) {
       { year: "numeric", month: "long", day: "numeric", era: "long" },
     ]) fields(tag, calendar, "", options, two);
     for (const options of [{ dateStyle: "full" }, { dateStyle: "long" }, { dateStyle: "medium" }, { dateStyle: "short" }]) ranges(tag, calendar, named(options).join(" "), options, DAYS);
+    if (isFirst || calendar === "roc") {
+      // From one era to another.
+      const pairs = [isFirst ? [at(-43, 2, 15, 9), at(1914, 7, 19, 9)] : [at(1910, 1, 1), at(1915, 2, 3)]];
+      for (const dateStyle of STYLES) ranges(tag, calendar, `date=${dateStyle}`, { dateStyle }, pairs);
+      for (const options of [{ year: "numeric", month: "numeric", day: "numeric" }, { year: "numeric" }, { year: "numeric", month: "long" }, { month: "long", day: "numeric" }, { month: "short" }, { day: "numeric" }, { weekday: "long" },
+        { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "numeric" }, { hour: "numeric" }]) ranges(tag, calendar, named(options).join(","), options, pairs);
+    }
+    if (calendar === "japanese") {
+      for (const dateStyle of STYLES) {
+        line(tag, calendar, "", `date=${dateStyle}`, { dateStyle }, ERAS);
+        ranges(tag, calendar, `date=${dateStyle}`, { dateStyle }, [[at(2019, 3, 20), at(2019, 4, 20)], [at(2019, 4, 2), at(2019, 4, 20)]]);
+      }
+      for (const era of ["narrow", "short", "long"]) fields(tag, calendar, "", { era, year: "numeric", month: "long", day: "numeric" }, ERAS);
+    }
     if (!isFirst) continue;
     for (const options of [{ year: "numeric", month: "numeric", day: "numeric" }, { month: "short", day: "numeric" }, { month: "long", day: "numeric" }, { weekday: "short", month: "short", day: "numeric" }, { year: "numeric", month: "long" },
       { year: "numeric", month: "short" }, { month: "long" }, { month: "numeric" }, { year: "numeric" }, { day: "numeric" }, { weekday: "long" }]) ranges(tag, calendar, named(options).join(","), options, DAYS);

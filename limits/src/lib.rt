@@ -117,7 +117,9 @@ pub fn dates(locale: &Locale<'_>, shared: &Shared, start: &Shown<'_>, end: &Show
     out.push(text_of(&format.format_to_parts(end)));
     out.push(style.format_range(start, end));
     out.push(text_of(&style.format_range_to_parts(start, end)));
-    out.push(String::from(Calendar::Roc.name()));
+    for calendar in [Calendar::Roc, Calendar::Japanese, Calendar::Islamic] {
+        out.push(String::from(calendar.name()));
+    }
     out
 }
 

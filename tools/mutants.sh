@@ -243,6 +243,18 @@ mutant number-scientific-word percentages_and_units_have_their_words number.rt '
 mutant number-small-word percentages_and_units_have_their_words number.rt '    if shaped.exponent >= 0 {' '    if true {'
 mutant range-ordinal plural_rules_look_at_what_is_written number.rt '            PluralKind::Ordinal => end,' '            PluralKind::Ordinal => plural::select_range(&self.locale, self.plural(kind, start), end),'
 
+# Eras.
+mutant first-year years_count_from_an_emperor_or_the_hijra date.rt 'if year == 1 && names_years {' 'if false {'
+mutant first-year-calendar years_count_from_an_emperor_or_the_hijra date.rt 'if self.calendar != Calendar::Japanese || !self.locale.is_of("ja") {' 'if !self.locale.is_of("ja") {'
+mutant first-year-sign years_count_from_an_emperor_or_the_hijra date.rt '                if text.contains('\''年'\'') {' '                if true {'
+mutant old-eras years_count_from_an_emperor_or_the_hijra date.rt 'if name.is_none() && self.calendar == Calendar::Japanese {' 'if false {'
+mutant old-eras-others years_count_from_an_emperor_or_the_hijra date.rt 'if name.is_none() && self.calendar == Calendar::Japanese {' 'if name.is_none() {'
+mutant islamic-name years_count_from_an_emperor_or_the_hijra date.rt 'Calendar::Islamic => "islamic",' 'Calendar::Islamic => "persian",'
+mutant range-eras a_range_from_one_era_to_another_names_them between.rt '            whole = with(&whole, '\''G'\'');' ''
+mutant range-eras-month a_range_from_one_era_to_another_names_them between.rt 'whole.letter(Field::Era).is_none() && whole.letter(Field::Year).is_some()' 'whole.letter(Field::Era).is_none()'
+mutant range-eras-day a_range_from_one_era_to_another_names_them between.rt '            whole = with(&with(&whole, '\''M'\''), '\''y'\'');' ''
+mutant range-eras-hour a_range_from_one_era_to_another_names_them between.rt '            wanted = with(&wanted, '\''G'\'');' ''
+
 # Names.
 mutant names-short a_code_has_a_long_and_a_short_name names.rt 'is_short: width != Width::Long' 'is_short: width == Width::Short'
 mutant names-long a_code_has_a_long_and_a_short_name names.rt '        if self.is_short {' '        if true {'

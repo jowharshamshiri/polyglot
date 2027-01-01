@@ -226,6 +226,8 @@ fn date(shared: &Shared, locale: &Locale<'_>, system: Option<&str>, options: &st
         "buddhist" => Calendar::Buddhist,
         "persian" => Calendar::Persian,
         "roc" => Calendar::Roc,
+        "japanese" => Calendar::Japanese,
+        "islamic-civil" => Calendar::Islamic,
         name => panic!("{name} is no calendar"),
     };
     let hours = match words[1] {
@@ -320,8 +322,8 @@ const WITH_SIGNS: [&str; 27] = [
 ];
 
 /// The locales whose dates in other calendars than the Gregorian ICU writes in another way as soon as a time is with them.
-const WITH_OTHER_TIMES: [&str; 11] = [
-    "es-PH", "fr-ML", "ko-CN", "pt-MO", "sv-FI", "zh-Hans-MO", "zh-Hans-MY", "zh-Hant", "zh-Hant-HK", "zh-Hant-MO", "zh-Hant-MY",
+const WITH_OTHER_TIMES: [&str; 14] = [
+    "ar-IL", "es-PH", "fr-ML", "hi-Latn", "ko-CN", "pt-MO", "sv-FI", "tr-CY", "zh-Hans-MO", "zh-Hans-MY", "zh-Hant", "zh-Hant-HK", "zh-Hant-MO", "zh-Hant-MY",
 ];
 
 /// Why ICU gives another answer, if that is known. README.md says more of each.
@@ -355,7 +357,13 @@ fn why(kind: &str, tag: &str, options: &str, input: &str, expected: &str, answer
                 Some("a Swedish pattern of CLDR's has the day twice, and ICU takes one of them for the start")
             }
             "th" if options == "gregory - M=long,d=numeric" => Some("ICU has a pattern for th that CLDR's JSON has not"),
-            _ if is_other_calendar && options.contains("time=") && WITH_OTHER_TIMES.contains(&tag) => {
+            _ if kind == "dates" && options.starts_with("gregory") && !expected.contains("era@") && answer.contains("era@") => {
+                Some("ICU leaves out the eras of two dates in different ones")
+            }
+            _ if kind == "dates" && tag.starts_with("tr") && options == "roc - y=numeric,M=long" && plain(expected) == plain(answer) => {
+                Some("a Turkish pattern of CLDR's has the era three times, and ICU takes the second for the start")
+            }
+            _ if is_other_calendar && (options.contains("time=") || options.contains("h=")) && WITH_OTHER_TIMES.contains(&tag) => {
                 Some("ICU takes the date of another locale for a calendar with a time")
             }
             _ => None,
