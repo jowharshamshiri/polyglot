@@ -1,0 +1,284 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which pattern a language has for the time between two dates, as `MMM d – d, y` (UTS #35, intervalFormats).
+
+use crate::shared::join;
+use crate::skeleton::{Field, Letter, Patterns, Piece, Skeleton, filled, meaning, pieces};
+
+/// How a range is written.
+#[derive(Drop)]
+pub enum Between {
+    /// As one date: nothing that is shown differs.
+    One,
+    /// As both whole, by this pattern.
+    Both(Vec<Piece>),
+    /// By one pattern, in which what differs stands twice.
+    Pattern(Vec<Piece>),
+}
+
+/// The letter that a field has in the names of patterns. Zones have `v`, and hours `h` or `H`. Names that stand alone, as the
+/// month in Czech `leden 2027`, have their own, and no language has ranges for them: such dates are both written whole.
+fn common(letter: char) -> char {
+    match letter {
+        'K' => 'h',
+        'k' => 'H',
+        'z' | 'O' | 'Z' => 'v',
+        _ => letter,
+    }
+}
+
+/// The fields of a pattern under which its ranges are known: numbers by one letter, and names by their width.
+pub fn skeleton_of(pattern: &[Piece]) -> Skeleton {
+    let mut letters: Vec<Letter> = Vec::new();
+    for piece in pattern {
+        let Piece::Field(own) = piece else { continue };
+        let Some((field, kind)) = meaning(*own) else { continue };
+        if own.letter == 'a' || field == Field::Fraction {
+            continue;
+        }
+        let count = match field {
+            Field::Year => own.count,
+            Field::Weekday | Field::Era | Field::Zone | Field::Period => if own.count <= 3 { 1 } else { own.count },
+            _ => if kind > 0 { 1 } else { own.count },
+        };
+        letters.push(Letter { letter: common(own.letter), count });
+    }
+    Skeleton { letters }
+}
+
+/// How far two skeletons are from each other, or None if they do not have the same fields.
+fn distance(wanted: &Skeleton, other: &Skeleton) -> Option<u64> {
+    if wanted.letters.len() != other.letters.len() {
+        return None;
+    }
+    let mut size: u64 = 0;
+    for mine in wanted.letters.as_slice() {
+        let mut found = None;
+        for theirs in other.letters.as_slice() {
+            if theirs.letter == mine.letter {
+                found = Some(theirs.count);
+            }
+        }
+        let count = found?;
+        if mine.letter == 'M' && (mine.count <= 2) != (count <= 2) {
+            size = size.saturating_add(256);
+        } else {
+            size = size.saturating_add(mine.count.abs_diff(count) as u64);
+        }
+    }
+    Some(size)
+}
+
+/// The name under which a language knows ranges of these fields.
+fn nearest<'a>(patterns: &Patterns<'a>, wanted: &Skeleton) -> Option<(&'a str, Skeleton)> {
+    let mut best: Option<(u64, &'a str)> = None;
+    for name in patterns.text("betweens")?.split(' ') {
+        let Some(size) = distance(wanted, &raw(name)) else { continue };
+        let is_nearer = match best {
+            Some((least, _)) => size < least,
+            None => true,
+        };
+        if is_nearer {
+            best = Some((size, name));
+        }
+    }
+    let (_, name) = best?;
+    Some((name, raw(name)))
+}
+
+/// A skeleton as it is written, without AM and PM for hours up to 12.
+fn raw(name: &str) -> Skeleton {
+    let mut letters = Vec::new();
+    for piece in pieces(name).as_slice() {
+        if let Piece::Field(letter) = piece {
+            letters.push(*letter);
+        }
+    }
+    Skeleton { letters }
+}
+
+/// The pattern for the fields, if `differs` is the largest that differs.
+fn known(patterns: &Patterns<'_>, wanted: &Skeleton, differs: Field) -> Option<Vec<Piece>> {
+    let (name, skeleton) = nearest(patterns, wanted)?;
+    let is_twelve = wanted.letter(Field::Hour).map_or(false, |hour| hour.letter == 'h');
+    let hour = if is_twelve { "h" } else { "H" };
+    let keys = match differs {
+        Field::Era => ["G", "G"],
+        Field::Year => ["y", "y"],
+        Field::Month => ["M", "M"],
+        Field::Day | Field::Weekday => ["d", "d"],
+        // With hours up to 24 it makes no difference that one is before noon.
+        Field::Period => if is_twelve { ["a", "B"] } else { [hour, hour] },
+        Field::Hour => [hour, hour],
+        Field::Minute => ["m", "m"],
+        _ => return None,
+    };
+    let text = patterns.text(&join(&["between/", name, "/", keys[0]])).or(patterns.text(&join(&["between/", name, "/", keys[1]])))?;
+    Some(widened(&pieces(text), wanted, &skeleton))
+}
+
+/// The pattern with its fields as wide as they are asked for, where that is wider.
+fn widened(pattern: &[Piece], wanted: &Skeleton, known: &Skeleton) -> Vec<Piece> {
+    let mut out = Vec::new();
+    for piece in pattern {
+        let Piece::Field(own) = piece else {
+            out.push(piece.clone());
+            continue;
+        };
+        let mut letter = *own;
+        if let Some((field, _)) = meaning(*own) {
+            if let (Some(asked), Some(had)) = (wanted.letter(field), known.letter(field)) {
+                if asked.count > had.count && own.count == had.count {
+                    letter.count = asked.count;
+                }
+            }
+        }
+        out.push(Piece::Field(letter));
+    }
+    out
+}
+
+/// A skeleton with another number in it.
+fn with(skeleton: &Skeleton, letter: char) -> Skeleton {
+    let mut letters = Vec::new();
+    letters.push(Letter { letter, count: 1 });
+    for &own in skeleton.letters.as_slice() {
+        letters.push(own);
+    }
+    Skeleton { letters }
+}
+
+/// Whether a skeleton has this field or a smaller one, so that a difference in it can be seen.
+fn shows(skeleton: &Skeleton, differs: Field) -> bool {
+    let order = |field: Field| match field {
+        Field::Era => 0,
+        Field::Year => 1,
+        Field::Month => 2,
+        Field::Day | Field::Weekday => 3,
+        Field::Period | Field::Hour => 4,
+        Field::Minute => 5,
+        Field::Second => 6,
+        Field::Fraction => 7,
+        Field::Zone => 0,
+    };
+    for &letter in skeleton.letters.as_slice() {
+        if let Some((field, _)) = meaning(letter) {
+            if field != Field::Zone && order(field) >= order(differs) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// How a range is written whose largest difference is in a field, for a format with a pattern.
+pub fn between(patterns: &Patterns<'_>, pattern: &[Piece], differs: Field) -> Between {
+    let whole = skeleton_of(pattern);
+    if !shows(&whole, differs) {
+        return Between::One;
+    }
+    let (date, time) = (whole.part(false), whole.part(true));
+    let is_time = match differs {
+        Field::Era | Field::Year | Field::Month | Field::Day | Field::Weekday => false,
+        _ => true,
+    };
+    if !is_time && !time.letters.is_empty() {
+        // Two days with times are both whole, with all that tells them apart.
+        let mut wanted = whole.clone();
+        let fields: &[(Field, char)] = if date.letters.is_empty() {
+            &[(Field::Day, 'd'), (Field::Month, 'M'), (Field::Year, 'y')]
+        } else {
+            match differs {
+                Field::Day | Field::Weekday => &[(Field::Day, 'd')],
+                Field::Month => &[(Field::Day, 'd'), (Field::Month, 'M')],
+                _ => &[(Field::Day, 'd'), (Field::Month, 'M'), (Field::Year, 'y')],
+            }
+        };
+        for &(field, letter) in fields {
+            if wanted.letter(field).is_none() {
+                wanted = with(&wanted, letter);
+            }
+        }
+        return Between::Both(patterns.best_plain(&of_pattern(pattern, wanted)));
+    }
+    if is_time {
+        let Some(found) = known(patterns, &time, differs) else { return both(patterns, pattern, whole) };
+        if date.letters.is_empty() {
+            return Between::Pattern(found);
+        }
+        let day = patterns.best_plain(&of_pattern(pattern, date));
+        return Between::Pattern(filled(patterns.text("link").unwrap_or("{1}, {0}"), &[&found, &day]));
+    }
+    // A date: if nothing is known for the difference, it is for the date with that field too.
+    let mut wanted = date;
+    for &(field, letter) in &[(Field::Month, 'M'), (Field::Year, 'y')] {
+        if let Some(found) = known(patterns, &wanted, differs) {
+            return Between::Pattern(found);
+        }
+        if wanted.letter(field).is_none() {
+            wanted = with(&wanted, letter);
+        }
+    }
+    match known(patterns, &wanted, differs) {
+        Some(found) => Between::Pattern(found),
+        None => both(patterns, pattern, whole),
+    }
+}
+
+fn both(patterns: &Patterns<'_>, pattern: &[Piece], whole: Skeleton) -> Between {
+    Between::Both(patterns.best_plain(&of_pattern(pattern, whole)))
+}
+
+/// The fields with the letters and widths that a pattern has for them.
+fn of_pattern(pattern: &[Piece], wanted: Skeleton) -> Skeleton {
+    let mut letters = Vec::new();
+    for &asked in wanted.letters.as_slice() {
+        let mut out = asked;
+        for piece in pattern {
+            if let (Piece::Field(own), Some((field, _))) = (piece, meaning(asked)) {
+                if meaning(*own).map_or(false, |found| found.0 == field) {
+                    out = Letter { letter: if own.letter == 'L' { 'M' } else if own.letter == 'c' { 'E' } else { own.letter }, count: own.count };
+                }
+            }
+        }
+        letters.push(out);
+    }
+    Skeleton { letters }.with_period()
+}
+
+/// The places in a pattern where the start and the end of a range begin and end: the pieces before, of the start, between, of the
+/// end, and after. What stands twice belongs to the two dates.
+pub fn sides(pattern: &[Piece]) -> Option<(usize, usize, usize, usize)> {
+    let is_twice = |index: usize| {
+        let Some(Piece::Field(own)) = pattern.get(index) else { return false };
+        let mut count = 0;
+        for piece in pattern {
+            if let Piece::Field(other) = piece {
+                if meaning(*other).map(|found| found.0) == meaning(*own).map(|found| found.0) {
+                    count = u32::saturating_add(count, 1);
+                }
+            }
+        }
+        count > 1
+    };
+    let mut first: Option<(usize, usize)> = None;
+    let mut second: Option<(usize, usize)> = None;
+    let mut seen = Vec::new();
+    for index in 0..pattern.len() {
+        if !is_twice(index) {
+            continue;
+        }
+        let Some(Piece::Field(own)) = pattern.get(index) else { continue };
+        let end = index.saturating_add(1);
+        let Some((field, _)) = meaning(*own) else { continue };
+        if second.is_none() && !seen.contains(&field) {
+            seen.push(field);
+            first = Some((first.map_or(index, |first| first.0), end));
+        } else {
+            second = Some((second.map_or(index, |second| second.0), end));
+        }
+    }
+    let ((a, b), (c, d)) = (first?, second?);
+    Some((a, b, c, d))
+}

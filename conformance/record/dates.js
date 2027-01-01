@@ -60,6 +60,17 @@ const line = (tag, calendar, hours, name, options, moments) => {
 const LETTER = { weekday: "E", era: "G", year: "y", month: "M", day: "d", dayPeriod: "B", hour: "h", minute: "m", second: "s", fractionalSecondDigits: "S", timeZoneName: "z" };
 const fields = (tag, calendar, hours, options, moments) =>
   line(tag, calendar, hours, Object.entries(options).map(([k, v]) => `${LETTER[k]}=${v}`).join(","), options, moments);
+const ranges = (tag, calendar, name, options, pairs) => {
+  const format = new Intl.DateTimeFormat(`${tag}-u-ca-${calendar}`, { timeZone: "UTC", ...options });
+  for (const [start, end] of pairs) {
+    const text = format.formatRangeToParts(start, end).map(p => (p.source === "shared" ? p.type : `${p.type}@${p.source}`) + "=" + spaced(p.value)).join("\x1f");
+    out.push(["dates", tag, `${calendar} - ${name}`, `${input(calendar, start, "UTC")} ${input(calendar, end, "UTC")}`, text].join("\t"));
+  }
+};
+const named = options => Object.entries(options).map(([k, v]) => LETTER[k] ? `${LETTER[k]}=${v}` : `${k.replace("Style", "")}=${v}`);
+const FROM = at(2027, 0, 5, 9);
+const DAYS = [[FROM, at(2027, 0, 5, 9)], [FROM, at(2027, 0, 9, 9)], [FROM, at(2027, 1, 9, 9)], [FROM, at(2028, 2, 21, 9)]];
+const TIMES = [[FROM, at(2027, 0, 5, 9, 30)], [FROM, at(2027, 0, 5, 11)], [FROM, at(2027, 0, 5, 15, 45)], [FROM, at(2027, 0, 5, 9, 0, 5)], [FROM, at(2027, 0, 9, 11)], [FROM, at(2028, 2, 21, 11)]];
 const STYLES = ["full", "long", "medium", "short"];
 const two = MOMENTS.slice(0, 2);
 
@@ -77,7 +88,13 @@ for (const tag of tags) {
       { year: "numeric" }, { month: "long" }, { month: "short" }, { month: "narrow" }, { month: "numeric" }, { day: "numeric" }, { year: "numeric", era: "short" },
       { year: "numeric", month: "long", day: "numeric", era: "long" },
     ]) fields(tag, calendar, "", options, two);
+    for (const options of [{ dateStyle: "full" }, { dateStyle: "long" }, { dateStyle: "medium" }, { dateStyle: "short" }]) ranges(tag, calendar, named(options).join(" "), options, DAYS);
     if (!isFirst) continue;
+    for (const options of [{ year: "numeric", month: "numeric", day: "numeric" }, { month: "short", day: "numeric" }, { month: "long", day: "numeric" }, { weekday: "short", month: "short", day: "numeric" }, { year: "numeric", month: "long" },
+      { year: "numeric", month: "short" }, { month: "long" }, { month: "numeric" }, { year: "numeric" }, { day: "numeric" }, { weekday: "long" }]) ranges(tag, calendar, named(options).join(","), options, DAYS);
+    for (const options of [{ hour: "numeric" }, { hour: "numeric", minute: "2-digit" }, { hour: "numeric", minute: "numeric", second: "numeric" }, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
+      { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }]) ranges(tag, calendar, named(options).join(","), options, TIMES);
+    for (const options of [{ dateStyle: "medium", timeStyle: "short" }, { dateStyle: "full", timeStyle: "short" }, { timeStyle: "short" }, { timeStyle: "medium" }]) ranges(tag, calendar, named(options).join(" "), options, TIMES);
     for (const timeStyle of STYLES) {
       for (const hours of ["", "h12", "h23"]) line(tag, calendar, hours, `time=${timeStyle}`, { timeStyle }, MOMENTS);
       line(tag, calendar, "", `date=full time=${timeStyle}`, { dateStyle: "full", timeStyle }, two);

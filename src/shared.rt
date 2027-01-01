@@ -132,8 +132,9 @@ impl Shared {
         let mut variants = Vec::new();
         for variant in id.variants.as_slice() {
             let text = self.table.get(&join(&["alias/variant/", variant])).unwrap_or(variant);
-            crate::tag::insert(&mut variants, String::from(text));
+            variants.push(String::from(text));
         }
+        crate::tag::arrange(&mut variants);
         id.variants = variants;
     }
 
@@ -294,7 +295,9 @@ impl Shared {
     /// None if there is no data for the language.
     pub fn find(&self, tag: &Tag) -> Option<Found> {
         let mut trial = tag.id.clone();
-        for _ in tag.id.variants.as_slice() {
+        // A key of the data has at most 255 bytes, and a variant at least 4.
+        trial.variants.truncate(64);
+        for _ in 0..trial.variants.len() {
             if let Some(found) = self.found(&trial.text()) {
                 return Some(found);
             }

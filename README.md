@@ -1,6 +1,6 @@
 # polyglot
 
-Numbers, sums of money, measures, plurals, lists and times from now, as the world's languages write them, for Rattle programs. By Unicode CLDR
+Dates, times, numbers, sums of money, measures, plurals, lists and times from now, as the world's languages write them, for Rattle programs. By Unicode CLDR
 49.0.0. It also reads language tags, such as `fa-IR-u-nu-latn`, and finds the language that fits one.
 
 ```rattle
@@ -12,6 +12,16 @@ fn price(shared: &Shared, language: &Language, name: &str, amount: &str) -> Opti
     let style = Style::Currency { code: String::from("EUR"), display: CurrencyDisplay::Symbol, is_accounting: false };
     let precision = Precision { fraction: (2, 2), ..Precision::new() };
     Some(NumberFormat::new(&locale, shared).style(style).precision(precision).format(&Decimal::parse(amount)?))
+}
+```
+
+```rattle
+use polyglot::{Calendar, DateFormat, DateStyle, HourCycle, Language, Shared, Shown};
+
+/// A day, as `January 1, 2027` in English and `۱۱ دی ۱۴۰۵` in Persian by its own calendar.
+fn day(shared: &Shared, language: &Language, name: &str, calendar: Calendar, shown: &Shown<'_>) -> Option<String> {
+    let locale = language.locale(name)?;
+    Some(DateFormat::of_styles(&locale, shared, calendar, HourCycle::H23, Some(DateStyle::Long), None).format(shown))
 }
 ```
 
@@ -27,7 +37,7 @@ conformance/run.sh --files      # downloads CLDR, and writes conformance/data/fi
 
 `conformance/languages.txt` lists the languages: Arabic, Chinese, Czech, Danish, Dutch, English, French, German, Hebrew, Hindi, Indonesian, Italian,
 Japanese, Korean, Persian, Polish, Portuguese, Russian, Spanish, Swedish, Thai, Turkish, Ukrainian and Vietnamese. For another of CLDR's languages, add a
-line and run it again. The files take 24 to 71 KB a language and 183 KB for `shared`: 1.2 MB for all. They are under the Unicode licence, so give `NOTICE` with them.
+line and run it again. The files take 56 to 159 KB a language and 211 KB for `shared`: 2.4 MB for all. They are under the Unicode licence, so give `NOTICE` with them.
 
 To go from what a user asks for to a language:
 
@@ -62,7 +72,15 @@ NumberFormat::new(&Locale, &Shared) -> NumberFormat
     .format_range(&Decimal, &Decimal) -> String                    // and format_range_to_parts
     .plural(PluralKind, &Decimal) -> Plural                        // and plural_of_range, plurals
 
-// Lists and times
+// Dates
+DateFormat::of_fields(&Locale, &Shared, Calendar, HourCycle, Fields) -> DateFormat   // the fields you choose
+DateFormat::of_styles(&Locale, &Shared, Calendar, HourCycle, Option<DateStyle>, Option<DateStyle>) -> DateFormat
+    .numbering_system(..) .pattern() -> String
+    .format(&Shown) -> String                                      // and format_to_parts
+    .format_range(&Shown, &Shown) -> String                        // and format_range_to_parts
+hour_cycle(&Shared, language: &str, region: &str) -> HourCycle     // how people there count hours
+
+// Lists and times from now
 ListFormat::new(&Locale, ListKind, Width)                          // format(&[&str]), format_to_parts
 RelativeFormat::new(&Locale, NumberFormat, Width, has_words: bool) // format(&Decimal, TimeUnit), format_to_parts
 
@@ -79,6 +97,14 @@ ECMA-402's `Intl.NumberFormat`.
 
 **polyglot does not choose the precision.** `NumberFormat::new` keeps at most three digits after the decimal sign. For money, take `Shared::currency_digits`; for compact
 numbers, `Precision::compact()`.
+
+**Dates.** `DateFormat` writes the fields of a `Shown`, which are in their calendar already: polyglot converts no dates and knows no time zones. The can `almanac` has the
+calendars, and the can `sundial` the zones. `of_styles` writes a whole date or time as the language does; `of_fields` writes what you choose, in the language's own order and with its signs. `Calendar` is
+`Gregorian`, `Buddhist`, `Persian` or `Roc`.
+
+**Names of time zones** are by the time that clocks show, `Central European Summer Time`, by the place, `Germany Time`, or the offset, `GMT+1`, where a language has no such name.
+
+**Ranges of dates** say once what both have: `Jan 5 – 9, 2027`.
 
 **Parts.** Each function that gives a text has one that gives its parts, so that a program can show the sign, the digits or the currency in its own way. Spaces and marks of
 direction are literals. In a range, a part says which of the two numbers it is of.
@@ -116,8 +142,8 @@ not trust where a file comes from, check it by a hash first.
 - **In bounds:** every index, slice and sum.
 - **Nothing beside their results:** the functions allocate, and read and write no file, clock or device (`specs/Allows.antt`).
 
-**Only tested:** that the answers are CLDR's. The repository's `conformance/` compares polyglot with ICU, the library that most browsers use, as Node.js has it: 619,528 numbers, ranges, plurals,
-lists and times in 294 locales, and the canonical, longest and shortest form of 12,982 tags. 4,578 answers differ, each for a reason that `conformance/README.md` names. That comparison was made
+**Only tested:** that the answers are CLDR's. The repository's `conformance/` compares polyglot with ICU, the library that most browsers use, as Node.js has it: 619,528 numbers, plurals, lists and
+times from now and 199,332 dates and ranges of dates in 294 locales, and the canonical, longest and shortest form of 12,982 tags. 4,873 answers differ, each for a reason that `conformance/README.md` names. That comparison was made
 with the texts of CLDR 48.2.3, since no ICU with 49 was there. CLDR 49's own are checked by the program that makes the files: it stops at what it does not expect, and reads each text back.
 
 Rattle is experimental research software: a proof is checked by that toolchain, under the assumptions that the toolchain's proof report
@@ -125,14 +151,15 @@ states. A program built with proofs off has only the tests.
 
 ## Standard
 
-[Unicode Technical Standard #35](https://www.unicode.org/reports/tr35/), with the data of [CLDR](https://cldr.unicode.org/) 49.0.0. It differs in two places, where it does as ICU does:
+[Unicode Technical Standard #35](https://www.unicode.org/reports/tr35/), with the data of [CLDR](https://cldr.unicode.org/) 49.0.0. It differs in three places, where it does as browsers do:
 
 - The word of a compact number goes with what is written: in Czech `1,2 tisíce`, for 1.2, and not `1,2 tisíc`, for 1200.
+- CLDR has a narrow space between a time and `PM`. Browsers write a plain one, and so does polyglot.
 - Spanish has `e` for `y` before the sound of an i, and `u` for `o` before that of an o; Hebrew has a hyphen after `ו` before another script. CLDR's patterns do not say this.
 
 ## What it does not do
 
-- Dates, times of day, calendars and time zones.
+- Convert between calendars, or find the offset of a time zone. Nor has it the calendars that are not named above.
 - Sorting, and upper and lower case by language.
 - Names of languages and regions.
 - Reading numbers as a language writes them.

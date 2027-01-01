@@ -69,20 +69,16 @@ mutant script-after-region what_is_no_tag_is_refused tag.rt '*place == Place::Sc
 mutant private-length what_is_no_tag_is_refused tag.rt 'if !is_of(part, 1, 8, Kind::Either) {' 'if !is_of(part, 1, 9, Kind::Either) {'
 mutant empty-field what_is_no_tag_is_refused tag.rt 'Stage::TransformStart | Stage::FieldStart | Stage::PrivateStart => false,' 'Stage::TransformStart | Stage::PrivateStart => false,
             Stage::FieldStart => true,'
-mutant variant-twice what_is_no_tag_is_refused tag.rt '                return Taken::Twice;' '                return Taken::Part;'
+mutant variant-twice what_is_no_tag_is_refused tag.rt '    list.len() == count' '    true'
 mutant extension-twice what_is_no_tag_is_refused tag.rt '                if singletons.contains(singleton.as_str()) {' '                if false {'
-mutant variants-order a_tag_is_put_in_regular_case_and_order tag.rt '    list.push(text);
-    list.sort();' '    list.push(text);'
-mutant keys-order a_tag_is_put_in_regular_case_and_order tag.rt '    list.push((key, value));
-    list.sort();' '    list.push((key, value));'
-mutant key-twice a_tag_is_put_in_regular_case_and_order tag.rt '        if other.0 == key {
-            return;
-        }' '        if other.0 == key {
-            continue;
-        }'
-mutant true-read a_tag_is_put_in_regular_case_and_order tag.rt 'insert_key(&mut self.keywords, key, if value == "true" { String::new() } else { value });' 'insert_key(&mut self.keywords, key, value);'
+mutant variants-order a_tag_is_put_in_regular_case_and_order tag.rt '    let count = list.len();
+    list.sort();' '    let count = list.len();'
+mutant keys-order a_tag_is_put_in_regular_case_and_order tag.rt '    numbered.sort();' ''
+mutant key-first a_tag_is_put_in_regular_case_and_order tag.rt '        number = number.saturating_add(1);' ''
+mutant key-twice a_tag_is_put_in_regular_case_and_order tag.rt '            Some(last) => last.0 != key,' '            Some(_) => true,'
+mutant true-read a_tag_is_put_in_regular_case_and_order tag.rt 'self.keywords.push((key, if value == "true" { String::new() } else { value }));' 'self.keywords.push((key, value));'
 mutant transform-case a_tag_is_put_in_regular_case_and_order tag.rt 'transform.push_str(&id.text().to_ascii_lowercase());' 'transform.push_str(&id.text());'
-mutant true-set a_tag_can_be_changed tag.rt 'insert_key(&mut tag.keywords, key, if value == "true" { String::new() } else { value });' 'insert_key(&mut tag.keywords, key, value);'
+mutant true-set a_tag_can_be_changed tag.rt 'tag.keywords.push((key, if value == "true" { String::new() } else { value }));' 'tag.keywords.push((key, value));'
 mutant key-removed a_tag_can_be_changed tag.rt '            if entry.0 != key {' '            if true {'
 
 # What all languages share.
@@ -185,6 +181,50 @@ mutant hebrew-hyphen lists_are_joined_by_the_language list.rt 'if c < '\''\u{590
 mutant past-zero times_from_now_have_words_where_there_are_some relative.rt 'if value.is_negative() { "past/" }' 'if value.is_negative() && !value.is_zero() { "past/" }'
 mutant past-sign times_from_now_have_words_where_there_are_some relative.rt '        value.negative = false;' ''
 mutant word-of-ten times_from_now_have_words_where_there_are_some relative.rt 'if value.digits.len() != 1 || value.point != 1 {' 'if value.digits.len() != 1 {'
+
+# Dates.
+mutant nearest fields_are_written_by_the_nearest_pattern skeleton.rt 'Some(best) => found.size < best.0,' 'Some(best) => found.size > best.0,'
+mutant too-many fields_are_written_by_the_nearest_pattern skeleton.rt 'saturating_add(65_536)' 'saturating_add(1)'
+mutant year-width fields_are_written_by_the_nearest_pattern date.rt 'if count == 2 { self.number(year % 100, 2) }' 'if false { String::new() }'
+mutant keeps-minutes fields_are_written_by_the_nearest_pattern skeleton.rt '            Field::Minute | Field::Second => true,' '            Field::Second => true,'
+mutant asked-width fields_are_written_by_the_nearest_pattern skeleton.rt 'count: if keeps { own.count } else { count }' 'count: own.count'
+mutant fraction fields_are_written_by_the_nearest_pattern date.rt '                    2 => value / 10,' '                    2 => value,'
+mutant missing-word fields_are_written_by_the_nearest_pattern skeleton.rt 'third.push(Piece::Text(String::from(word)));' ''
+mutant join-long a_date_and_a_time_are_joined_by_the_width_of_the_month skeleton.rt '{ "full" } else { "long" }' '{ "full" } else { "medium" }'
+mutant join-medium a_date_and_a_time_are_joined_by_the_width_of_the_month skeleton.rt 'Some(month) if month.count == 3 => "medium",' 'Some(month) if month.count == 3 => "long",'
+mutant hour-letter hours_are_counted_as_asked skeleton.rt '            Field::Month | Field::Weekday | Field::Year => own.letter,' '            Field::Month | Field::Weekday | Field::Year | Field::Hour => own.letter,'
+mutant twelve hours_are_counted_as_asked date.rt 'if hour % 12 == 0 { 12 } else { hour % 12 }' 'hour % 12'
+mutant noon-half hours_are_counted_as_asked date.rt 'if shown.hour < 12 { "am" }' 'if shown.hour <= 12 { "am" }'
+mutant hours-language hours_are_counted_as_asked date.rt 'shared.text(&join(&["hours/", language, "-", region])).or(' 'None.or('
+mutant implied-period hours_are_counted_as_asked skeleton.rt '        if is_twelve && !has_period {' '        if false {'
+mutant night parts_of_the_day_have_names date.rt 'else { from <= hour || hour < to }' 'else { from <= hour }'
+mutant moments parts_of_the_day_have_names date.rt 'if is_whole && hour == from % 24 {' 'if false {'
+mutant style-hours whole_styles_are_the_language_s_own date.rt 'let chosen = if is_same { pattern }' 'let chosen = if true { pattern }'
+mutant quotes whole_styles_are_the_language_s_own date.rt '                    if is_plain {' '                    if true {'
+mutant own-months calendars_have_names_of_their_own date.rt '            Some(name) => Some(name),
+            None => self.named(&join(&["month/gregory", context]), letter.count, &month),' '            _ => self.named(&join(&["month/gregory", context]), letter.count, &month),'
+mutant gregorian-months calendars_have_names_of_their_own date.rt 'None => self.named(&join(&["month/gregory", context]), letter.count, &month),' 'None => None,'
+mutant generic-patterns calendars_have_names_of_their_own skeleton.rt 'self.locale.get(&["date/generic/", name])' 'None'
+mutant zone-alias zones_are_named_by_time_place_or_offset zone.rt '.unwrap_or(zone)' '.and(Some(zone)).unwrap_or(zone)'
+mutant zone-summer zones_are_named_by_time_place_or_offset zone.rt 'if zone.is_summer { "daylight" }' 'if false { "daylight" }'
+mutant zone-from zones_are_named_by_time_place_or_offset zone.rt 'Ok(from) => from <= minute,' 'Ok(_) => true,'
+mutant zone-to zones_are_named_by_time_place_or_offset zone.rt 'Ok(to) => minute < to,' 'Ok(_) => true,'
+mutant zone-standard zones_are_named_by_time_place_or_offset zone.rt 'if zone.has_summer { None }' 'if true { None }'
+mutant offset-behind zones_are_named_by_time_place_or_offset zone.rt 'if seconds >= 0 { ahead }' 'if true { ahead }'
+mutant offset-long zones_are_named_by_time_place_or_offset zone.rt 'if width == Width::Long && hour < 10 {' 'if false {'
+mutant offset-seconds zones_are_named_by_time_place_or_offset zone.rt '        if second > 0 {' '        if false {'
+mutant range-year a_range_of_dates_says_once_what_both_have between.rt '(Field::Month, '\''M'\''), (Field::Year, '\''y'\'')] {
+        if let' '(Field::Month, '\''M'\'')] {
+        if let'
+mutant range-shown a_range_of_dates_says_once_what_both_have between.rt '    if !shows(&whole, differs) {' '    if false {'
+mutant range-noon a_range_of_dates_says_once_what_both_have between.rt '{ ["a", "B"] }' '{ [hour, hour] }'
+mutant range-noon-twenty-four a_range_of_dates_says_once_what_both_have between.rt 'if is_twelve { ["a", "B"] } else { [hour, hour] }' '["a", "B"]'
+mutant range-days a_range_of_dates_says_once_what_both_have between.rt '    if !is_time && !time.letters.is_empty() {' '    if false {'
+mutant range-sides a_range_of_dates_says_once_what_both_have date.rt 'self.write(&mut out, part(third, fourth), end, Source::End);' 'self.write(&mut out, part(third, fourth), start, Source::End);'
+mutant range-month a_range_of_dates_says_once_what_both_have date.rt '    } else if start.month != end.month {
+        Some(Field::Month)' '    } else if start.month != end.month {
+        Some(Field::Day)'
+
 status=0
 (cd "$work" && "$root/tools/bazel.sh" test --keep_going --jobs="${JOBS:-4}" --test_output=errors //...) > "$work/build.log" 2>&1 || status=$?
 (cd "$work" && "$root/tools/bazel.sh" shutdown)

@@ -8,7 +8,7 @@
 #   conformance/run.sh --files   only makes the files
 #
 # The comparison is made with the data that Node.js has, CLDR 48.2, so that what differs is the code. It needs the `node` of
-# Node.js with ICU 78, which record/record.js checks. DATA names a folder for what is downloaded and made, which takes 250 MB; by
+# Node.js with ICU 78, which record/record.js checks. DATA names a folder for what is downloaded and made, which takes 500 MB; by
 # default it is conformance/data, which git leaves alone.
 
 set -euo pipefail
@@ -28,7 +28,10 @@ trap 'rm -r "$work"' EXIT
 node record/tags.js "$data/cldr-48.2.3" > "$work/tags.recorded"
 node record/locales.js "$data/cldr-48.2.3" languages.txt > "$work/locales"
 split --number=l/4 "$work/locales" "$work/part."
-for part in "$work"/part.??; do node record/record.js "$part" > "$part.recorded" & done
+for part in "$work"/part.??; do
+  node record/record.js "$part" > "$part.recorded" &
+  node record/dates.js "$part" > "$part.dates.recorded" &
+done
 wait
 failed=0
 for recorded in "$work"/*.recorded; do

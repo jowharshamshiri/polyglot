@@ -35,7 +35,6 @@ enum Place {
 enum Taken {
     Part,
     Other,
-    Twice,
 }
 
 /// What the next part may be.
@@ -157,27 +156,43 @@ fn titled(part: &str) -> String {
     out
 }
 
-/// Puts a text into a list in order, unless it is there. Says whether it was put.
-pub(crate) fn insert(list: &mut Vec<String>, text: String) -> bool {
-    for other in list.as_slice() {
-        if *other == text {
-            return false;
-        }
+/// Puts a text into a short list in order, unless it is there.
+pub(crate) fn insert(list: &mut Vec<String>, text: String) {
+    if !list.contains(&text) {
+        list.push(text);
+        list.sort();
     }
-    list.push(text);
-    list.sort();
-    true
 }
 
-/// Puts a key into a list in order, unless it is there.
-fn insert_key(list: &mut Vec<(String, String)>, key: String, value: String) {
-    for other in list.as_slice() {
-        if other.0 == key {
-            return;
+/// Puts a list in order, each text once. Says whether none stood in it twice. A tag can have many parts, so this is done once for
+/// all of them.
+pub(crate) fn arrange(list: &mut Vec<String>) -> bool {
+    let count = list.len();
+    list.sort();
+    list.dedup();
+    list.len() == count
+}
+
+/// Puts entries in the order of their keys. Of two with one key the first counts.
+fn arrange_keys(list: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut numbered = Vec::new();
+    let mut number: usize = 0;
+    for (key, value) in list {
+        numbered.push((key, number, value));
+        number = number.saturating_add(1);
+    }
+    numbered.sort();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (key, _, value) in numbered {
+        let is_new = match out.last() {
+            Some(last) => last.0 != key,
+            None => true,
+        };
+        if is_new {
+            out.push((key, value));
         }
     }
-    list.push((key, value));
-    list.sort();
+    out
 }
 
 /// Appends a part to a value.
@@ -209,9 +224,7 @@ impl Id {
             *place = Place::Variants;
         } else if is_variant(part) {
             *place = Place::Variants;
-            if !insert(&mut self.variants, part.to_ascii_lowercase()) {
-                return Taken::Twice;
-            }
+            self.variants.push(part.to_ascii_lowercase());
         } else {
             return Taken::Other;
         }
@@ -297,10 +310,8 @@ impl Tag {
             }
             match stage {
                 Stage::Id(mut place) => {
-                    match tag.id.take(&mut place, part) {
-                        Taken::Part => {}
-                        Taken::Other => return Err(TagError::Malformed),
-                        Taken::Twice => return Err(TagError::DuplicateVariant),
+                    if let Taken::Other = tag.id.take(&mut place, part) {
+                        return Err(TagError::Malformed);
                     }
                     stage = Stage::Id(place);
                 }
@@ -321,7 +332,7 @@ impl Tag {
                     } else if stage == Stage::Keyword {
                         append(&mut open.value, &part.to_ascii_lowercase());
                     } else {
-                        insert(&mut tag.attributes, part.to_ascii_lowercase());
+                        tag.attributes.push(part.to_ascii_lowercase());
                         stage = Stage::Attribute;
                     }
                 }
@@ -340,10 +351,8 @@ impl Tag {
                         stage = Stage::Field;
                     } else {
                         let mut place = if let Stage::Transform(place) = stage { place } else { Place::Language };
-                        match inner.take(&mut place, part) {
-                            Taken::Part => {}
-                            Taken::Other => return Err(TagError::Malformed),
-                            Taken::Twice => return Err(TagError::DuplicateVariant),
+                        if let Taken::Other = inner.take(&mut place, part) {
+                            return Err(TagError::Malformed);
                         }
                         stage = Stage::Transform(place);
                     }
@@ -354,6 +363,17 @@ impl Tag {
         if !tag.close(stage, &mut open, &mut inner) {
             return Err(TagError::Malformed);
         }
+        let is_once = match &mut tag.transform {
+            Some(id) => arrange(&mut id.variants),
+            None => true,
+        };
+        if !arrange(&mut tag.id.variants) || !is_once {
+            return Err(TagError::DuplicateVariant);
+        }
+        arrange(&mut tag.attributes);
+        arrange(&mut tag.others);
+        tag.keywords = arrange_keys(std::mem::take(&mut tag.keywords));
+        tag.fields = arrange_keys(std::mem::take(&mut tag.fields));
         Ok(tag)
     }
 
@@ -364,12 +384,12 @@ impl Tag {
         match stage {
             Stage::Id(place) => place != Place::Language,
             Stage::Other => {
-                insert(&mut self.others, value);
+                self.others.push(value);
                 true
             }
             Stage::Attribute | Stage::Private => true,
             Stage::Keyword => {
-                insert_key(&mut self.keywords, key, if value == "true" { String::new() } else { value });
+                self.keywords.push((key, if value == "true" { String::new() } else { value }));
                 true
             }
             Stage::Transform(_) => {
@@ -377,7 +397,7 @@ impl Tag {
                 true
             }
             Stage::Field => {
-                insert_key(&mut self.fields, key, value);
+                self.fields.push((key, value));
                 true
             }
             Stage::OtherStart | Stage::AttributeStart | Stage::TransformStart | Stage::FieldStart | Stage::PrivateStart => false,
@@ -441,7 +461,8 @@ impl Tag {
                     }
                 }
             }
-            insert_key(&mut tag.keywords, key, if value == "true" { String::new() } else { value });
+            tag.keywords.push((key, if value == "true" { String::new() } else { value }));
+            tag.keywords.sort();
         }
         Ok(tag)
     }
@@ -484,11 +505,9 @@ impl Tag {
             if !is_variant(variant) {
                 return Err(TagError::Malformed);
             }
-            if !insert(&mut tag.id.variants, variant.to_ascii_lowercase()) {
-                return Err(TagError::DuplicateVariant);
-            }
+            tag.id.variants.push(variant.to_ascii_lowercase());
         }
-        Ok(tag)
+        if arrange(&mut tag.id.variants) { Ok(tag) } else { Err(TagError::DuplicateVariant) }
     }
 
     /// The language, script, region and variants alone.

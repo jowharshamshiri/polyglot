@@ -29,6 +29,8 @@ The can holds the first three rows, `README.md`, `LICENSE` and `NOTICE`: `rack c
 | `plural` | The digits as they are written, and the rules that look at them |
 | `pattern` | What stands before and after the digits in a pattern |
 | `number` | Shortens and rounds the number, and puts it together from the inside: digits, exponent, affixes, unit |
+| `skeleton`, `date`, `zone` | The nearest pattern for the fields of a date, as ICU finds it; the date by that pattern; the names of time zones |
+| `between` | The pattern for a range of dates |
 | `part` | The list of parts, with spaces and marks of direction made literals |
 
 ## Move to another version of CLDR

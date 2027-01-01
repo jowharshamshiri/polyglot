@@ -1,7 +1,7 @@
 // Copyright 2026 The polyglot contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Compares polyglot with what another implementation gave, as record/record.js and record/tags.js write it:
+//! Compares polyglot with what another implementation gave, as the programs in record/ write it:
 //!
 //!     conformance FILES RECORDED
 //!
@@ -179,7 +179,7 @@ fn answer(shared: &Shared, locale: &Locale<'_>, kind: &str, options: &str, input
             let format = RelativeFormat::new(locale, NumberFormat::new(locale, shared), width(fields[0]), fields[1] == "auto");
             joined(&format.format_to_parts(&number(input), unit))
         }
-        "date" => date(shared, locale, options, input),
+        "date" | "dates" => date(shared, locale, options, input),
         _ => panic!("{kind} is no kind of case"),
     }
 }
@@ -197,8 +197,9 @@ fn style(name: &str) -> DateStyle {
 /// A date with the options `CALENDAR HOURS NAME=VALUE...`, as record/dates.js writes them.
 fn date(shared: &Shared, locale: &Locale<'_>, options: &str, input: &str) -> String {
     let parts: Vec<&str> = input.split(' ').collect();
-    let at = |index: usize| parts[index].parse::<i64>().unwrap();
-    let shown = Shown {
+    let shown = |first: usize| {
+        let at = |index: usize| parts[first + index].parse::<i64>().unwrap();
+        Shown {
         era: at(0) as u8,
         year: at(1) as i32,
         month: at(2) as u8,
@@ -208,7 +209,8 @@ fn date(shared: &Shared, locale: &Locale<'_>, options: &str, input: &str) -> Str
         minute: at(6) as u8,
         second: at(7) as u8,
         millisecond: at(8) as u16,
-        zone: ZoneShown { name: parts[9], offset: at(10) as i32, is_summer: at(11) == 1, has_summer: at(12) == 1, minute: at(13) },
+        zone: ZoneShown { name: parts[first + 9], offset: at(10) as i32, is_summer: at(11) == 1, has_summer: at(12) == 1, minute: at(13) },
+        }
     };
     let words: Vec<&str> = options.split(' ').collect();
     let calendar = match words[0] {
@@ -270,7 +272,7 @@ fn date(shared: &Shared, locale: &Locale<'_>, options: &str, input: &str) -> Str
         (None, None) => DateFormat::of_fields(locale, shared, calendar, hours, fields),
         (date, time) => DateFormat::of_styles(locale, shared, calendar, hours, date, time),
     };
-    joined(&format.format_to_parts(&shown))
+    if parts.len() > 14 { joined(&format.format_range_to_parts(&shown(0), &shown(14))) } else { joined(&format.format_to_parts(&shown(0))) }
 }
 
 /// The text of an answer without what its parts are.
@@ -290,6 +292,11 @@ const WITH_SIGNS: [&str; 27] = [
     "en-LT", "en-LV", "en-NL", "en-NO", "en-PL", "en-PT", "en-RO", "en-SE", "en-SI", "en-SK", "en-UA", "pt-CV", "tr-TR",
 ];
 
+/// The locales whose dates in other calendars than the Gregorian ICU writes in another way as soon as a time is with them.
+const WITH_OTHER_TIMES: [&str; 11] = [
+    "es-PH", "fr-ML", "ko-CN", "pt-MO", "sv-FI", "zh-Hans-MO", "zh-Hans-MY", "zh-Hant", "zh-Hant-HK", "zh-Hant-MO", "zh-Hant-MY",
+];
+
 /// Why ICU gives another answer, if that is known. README.md says more of each.
 fn why(kind: &str, tag: &str, options: &str, input: &str, expected: &str, answer: &str) -> Option<&'static str> {
     if kind == "tag" {
@@ -301,6 +308,26 @@ fn why(kind: &str, tag: &str, options: &str, input: &str, expected: &str, answer
             // ICU has aliases that CLDR's JSON has otherwise.
             ["bh", ..] | ["tw", ..] | ["sgn", "NO", ..] => Some("an alias that the two data sets have otherwise"),
             [_, .., "999"] => Some("ICU shortens the unknown region away"),
+            _ => None,
+        };
+    }
+    if kind == "date" || kind == "dates" {
+        let is_other_calendar = !options.starts_with("gregory");
+        return match tag {
+            "fr-ML" if expected.replace(", ", " ") == answer.replace(", ", " ") => {
+                Some("ICU joins a date and a time in fr-ML as in fr, and CLDR has a comma there")
+            }
+            "fa" | "fa-AF" if kind == "dates" && plain(expected) == plain(answer) => {
+                Some("ICU says of two months in a Persian range that each belongs to both dates")
+            }
+            "sv" | "sv-AX" | "sv-FI" if kind == "dates" && is_other_calendar && plain(expected) == plain(answer) => {
+                Some("a Swedish pattern of CLDR's has the day twice, and ICU takes one of them for the start")
+            }
+            "fr-BE" if options == "gregory - y=2-digit,M=numeric,d=numeric" => Some("ICU has a pattern for fr-BE that CLDR's JSON has not"),
+            "th" if options == "gregory - M=long,d=numeric" => Some("ICU has a pattern for th that CLDR's JSON has not"),
+            _ if is_other_calendar && options.contains("time=") && WITH_OTHER_TIMES.contains(&tag) => {
+                Some("ICU takes the date of another locale for a calendar with a time")
+            }
             _ => None,
         };
     }

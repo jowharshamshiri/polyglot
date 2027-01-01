@@ -5,6 +5,7 @@
 //! language are CLDR's. conformance/ has the tests on whole languages.
 
 use crate::{
+    Calendar, DateFormat, DateStyle, Fields, Form, HourCycle, Shown, ZoneForm, ZoneShown, hour_cycle,
     CurrencyDisplay, DataError, Decimal, Grouping, Language, ListFormat, ListKind, Notation, NumberFormat, Plural, PluralKind,
     Precision, Priority, RelativeFormat, RoundingMode, Shared, SignDisplay, Source, Style, Table, Tag, TagError, TimeUnit, Width, write,
 };
@@ -22,6 +23,14 @@ currency/JPY=0
 digits=arabext latn
 digits/arabext=۰۱۲۳۴۵۶۷۸۹
 digits/latn=0123456789
+hours/001=H
+hours/US=h
+hours/fr-CA=H
+hours/CA=h
+metazone/Europe/Vienna=Europe_Central 1000 -
+metazone/Europe/Berlin=Old - 1000;Europe_Central 1000 -
+periods/en=midnight 0 0;noon 12 12;night1 21 6
+zone-of/Europe/Bonn=Europe/Berlin
 likely/en=en-Latn-US
 likely/fa=fa-Arab-IR
 likely/hy=hy-Armn-AM
@@ -53,6 +62,75 @@ cs|symbol/latn/decimal=,
 en-GB|=en-GB| en|
 en-GB|currency/USD/symbol=US$
 en|=en|
+en|date/generic/between={0} – {1}
+en|date/gregory/append/Day-Of-Week={1}, {0}
+en|date/gregory/append/Timezone={0} {1}
+en|date/gregory/append/Month={0} ({2}: {1})
+en|date/gregory/between={0} – {1}
+en|date/gregory/between/Hm/H=HH:mm–HH:mm
+en|date/gregory/between/hm/a=h:mm a – h:mm a
+en|date/gregory/between/hm/h=h:mm – h:mm a
+en|date/gregory/between/yMMM/M=MMM – MMM y
+en|date/gregory/between/yMMMd/M=MMM d – MMM d, y
+en|date/gregory/between/yMMMd/d=MMM d – d, y
+en|date/gregory/between/yMMMd/y=MMM d, y – MMM d, y
+en|date/gregory/betweens=Hm hm yMMM yMMMd
+en|date/gregory/has/E=ccc
+en|date/gregory/has/H=HH
+en|date/gregory/has/Hm=HH:mm
+en|date/gregory/has/Hms=HH:mm:ss
+en|date/gregory/has/M=L
+en|date/gregory/has/MMMd=MMM d
+en|date/gregory/has/Bh=h B
+en|date/gregory/has/d=d
+en|date/gregory/has/h=h a
+en|date/gregory/has/hm=h:mm a
+en|date/gregory/has/hms=h:mm:ss a
+en|date/gregory/has/hmv=h:mm a v
+en|date/gregory/has/m=m
+en|date/gregory/has/ms=mm:ss
+en|date/gregory/has/s=s
+en|date/gregory/has/v=v
+en|date/gregory/has/y=y
+en|date/gregory/has/yMMM=MMM y
+en|date/gregory/has/yMMMd=MMM d, y
+en|date/gregory/has/yMMMMEEEEd=EEEE, MMMM d, y
+en|date/gregory/has/yMd=M/d/y
+en|date/gregory/join/full={1} 'at' {0}
+en|date/gregory/join/long={1} 'at' {0}
+en|date/gregory/join/medium={1}, {0}
+en|date/gregory/join/short={1}, {0}
+en|date/gregory/link={1}, {0}
+en|date/gregory/skeletons=Bh E H Hm Hms M MMMd d h hm hms hmv m ms s v y yMMM yMMMMEEEEd yMMMd yMd
+en|date/gregory/style/full=EEEE, MMMM d, y
+en|date/gregory/style/short=M/d/yy
+en|date/gregory/time/full=h:mm:ss a zzzz
+en|date/gregory/time/short=h:mm a
+en|date/generic/has/yMMMd=MMM d, y G
+en|date/generic/skeletons=yMMMd
+en|day/format/abbreviated/tue=Tue
+en|day/format/wide/tue=Tuesday
+en|day/stand-alone/abbreviated/tue=Tue
+en|day/stand-alone/wide/tue=Tuesday
+en|era/persian/abbreviated/0=AP
+en|field/month=month
+en|month/gregory/format/abbreviated/1=Jan
+en|month/gregory/format/abbreviated/2=Feb
+en|month/gregory/format/wide/1=January
+en|month/gregory/stand-alone/wide/1=January
+en|month/persian/format/abbreviated/10=Dey
+en|period/abbreviated/am=AM
+en|period/abbreviated/midnight=midnight
+en|period/abbreviated/night1=at night
+en|period/abbreviated/noon=noon
+en|period/abbreviated/pm=PM
+en|zone/Europe/Berlin/city=Germany
+en|zone/Europe_Central/long/daylight=Central European Summer Time
+en|zone/Europe_Central/long/generic=Central European Time
+en|zone/Europe_Central/long/standard=Central European Standard Time
+en|zone/offset=GMT{0}
+en|zone/offset-hours=+HH:mm;-HH:mm
+en|zone/region={0} Time
 en|compact/latn/currency/3/other=¤0K
 en|compact/latn/long/3/1=thousand
 en|compact/latn/long/3/other=0 thousand
@@ -102,6 +180,9 @@ en|unit/long/per={0} per {1}
 en|unit/long/second/per={0} per second
 en|unit/short/kilometer/other={0} km
 es|=es|
+es|date/gregory/has/Bh=h B
+es|date/gregory/has/H=HH
+es|date/gregory/skeletons=Bh H
 es|list/and/long/two={0} y {1}
 es|list/or/long/two={0} o {1}
 es|pattern/latn/decimal=#,##0.###
@@ -229,7 +310,7 @@ fn a_damaged_file_is_refused_or_gives_no_text() {
     for end in 0..whole.len() {
         if let Ok(table) = Table::read(whole[..end].to_vec()) {
             // The last text is the one that is cut.
-            assert!(table.get("version") != Some("49.0.0"));
+            assert!(table.get("zone-of/Europe/Bonn") != Some("Europe/Berlin"));
         }
     }
 }
@@ -547,6 +628,163 @@ fn times_from_now_have_words_where_there_are_some() {
     assert!(of(true, "-1") == "literal=yesterday" && of(true, "-0") == "literal=today" && of(true, "1") == "literal=in |integer=1|literal= day");
     assert!(of(false, "-1") == "integer=1|literal= day ago" && of(false, "-0") == "integer=0|literal= days ago");
     assert!(of(true, "10") == "literal=in |integer=10|literal= days" && of(true, "-10") == "integer=10|literal= days ago" && of(true, "-1.5") == "integer=1|decimal=.|fraction=5|literal= days ago");
+}
+
+/// Tuesday, 5 January 2027, 22:04:09.123 in Berlin.
+#[partial]
+fn evening() -> Shown<'static> {
+    let zone = ZoneShown { name: "Europe/Berlin", offset: 3600, is_summer: false, has_summer: true, minute: 29_986_384 };
+    Shown { era: 1, year: 2027, month: 1, day: 5, weekday: 2, hour: 22, minute: 4, second: 9, millisecond: 123, zone }
+}
+
+/// The fields in English.
+#[partial]
+fn dated(hours: HourCycle, fields: Fields, shown: &Shown<'_>) -> String {
+    let (shared, language) = (shared(), language());
+    DateFormat::of_fields(&language.locale("en").unwrap(), &shared, Calendar::Gregorian, hours, fields).format(shown)
+}
+
+#[test]
+#[partial]
+fn fields_are_written_by_the_nearest_pattern() {
+    let day = evening();
+    let of = |fields: Fields| dated(HourCycle::H12, fields, &day);
+    assert!(of(Fields { year: Some(Form::Numeric), month: Some(Form::Short), day: Some(Form::Numeric), ..Fields::none() }) == "Jan 5, 2027");
+    assert!(of(Fields { year: Some(Form::Numeric), month: Some(Form::Long), day: Some(Form::Numeric), ..Fields::none() }) == "January 5, 2027");
+    assert!(of(Fields { year: Some(Form::TwoDigits), month: Some(Form::TwoDigits), day: Some(Form::TwoDigits), ..Fields::none() }) == "01/05/27");
+    assert!(of(Fields { month: Some(Form::Numeric), ..Fields::none() }) == "1" && of(Fields { weekday: Some(Form::Long), ..Fields::none() }) == "Tuesday");
+    // Minutes are as the pattern has them, and hours as they are asked for.
+    assert!(of(Fields { minute: Some(Form::TwoDigits), ..Fields::none() }) == "4" && of(Fields { minute: Some(Form::Numeric), second: Some(Form::Numeric), ..Fields::none() }) == "04:09");
+    assert!(of(Fields { hour: Some(Form::TwoDigits), minute: Some(Form::Numeric), ..Fields::none() }) == "10:04 PM");
+    assert!(of(Fields { hour: Some(Form::Numeric), minute: Some(Form::Numeric), second: Some(Form::Numeric), fraction: 2, ..Fields::none() }) == "10:04:09.12 PM");
+    // A field that no pattern has with the others is added to them.
+    assert!(of(Fields { weekday: Some(Form::Short), month: Some(Form::Long), ..Fields::none() }) == "Tue (month: January)");
+}
+
+#[test]
+#[partial]
+fn a_date_and_a_time_are_joined_by_the_width_of_the_month() {
+    let day = evening();
+    let of = |fields: Fields| dated(HourCycle::H12, fields, &day);
+    assert!(of(Fields { month: Some(Form::Short), day: Some(Form::Numeric), hour: Some(Form::Numeric), ..Fields::none() }) == "Jan 5, 10 PM");
+    assert!(of(Fields { month: Some(Form::Long), day: Some(Form::Numeric), hour: Some(Form::Numeric), ..Fields::none() }) == "January 5 at 10 PM");
+}
+
+#[test]
+#[partial]
+fn hours_are_counted_as_asked() {
+    let hour = |hours: HourCycle, hour: u8| dated(hours, Fields { hour: Some(Form::Numeric), ..Fields::none() }, &Shown { hour, ..evening() });
+    assert!(hour(HourCycle::H12, 0) == "12 AM" && hour(HourCycle::H12, 12) == "12 PM" && hour(HourCycle::H12, 13) == "1 PM");
+    assert!(hour(HourCycle::H11, 0) == "0 AM" && hour(HourCycle::H11, 12) == "0 PM" && hour(HourCycle::H23, 0) == "00" && hour(HourCycle::H24, 0) == "24");
+    // An hour up to 12 is nearer to one with a part of the day than to one up to 24.
+    let (shared, language) = (shared(), language());
+    let fields = Fields { hour: Some(Form::Numeric), ..Fields::none() };
+    let spanish = DateFormat::of_fields(&language.locale("es").unwrap(), &shared, Calendar::Gregorian, HourCycle::H12, fields);
+    assert!(spanish.format(&evening()) == "10 pm");
+    assert!(hour_cycle(&shared, "en", "US") == HourCycle::H12 && hour_cycle(&shared, "fr", "CA") == HourCycle::H23);
+    assert!(hour_cycle(&shared, "en", "CA") == HourCycle::H12 && hour_cycle(&shared, "xx", "XX") == HourCycle::H23);
+}
+
+#[test]
+#[partial]
+fn parts_of_the_day_have_names() {
+    let part = |hour: u8, minute: u8| {
+        dated(HourCycle::H12, Fields { hour: Some(Form::Numeric), day_period: Some(Form::Short), ..Fields::none() }, &Shown { hour, minute, second: 0, ..evening() })
+    };
+    assert!(part(22, 0) == "10 at night" && part(3, 0) == "3 at night" && part(6, 0) == "6 AM" && part(12, 30) == "12 noon" && part(0, 0) == "12 midnight");
+}
+
+#[test]
+#[partial]
+fn whole_styles_are_the_language_s_own() {
+    let (shared, language) = (shared(), language());
+    let of = |hours: HourCycle, date: Option<DateStyle>, time: Option<DateStyle>| {
+        DateFormat::of_styles(&language.locale("en").unwrap(), &shared, Calendar::Gregorian, hours, date, time).format(&evening())
+    };
+    assert!(of(HourCycle::H12, Some(DateStyle::Full), None) == "Tuesday, January 5, 2027" && of(HourCycle::H12, Some(DateStyle::Short), None) == "1/5/27");
+    assert!(of(HourCycle::H12, Some(DateStyle::Full), Some(DateStyle::Short)) == "Tuesday, January 5, 2027 at 10:04 PM");
+    assert!(of(HourCycle::H23, None, Some(DateStyle::Short)) == "22:04" && of(HourCycle::H11, None, Some(DateStyle::Short)) == "10:04 PM");
+    let short = DateFormat::of_styles(&language.locale("en").unwrap(), &shared, Calendar::Gregorian, HourCycle::H12, Some(DateStyle::Full), Some(DateStyle::Short));
+    assert!(short.pattern() == "EEEE, MMMM d, y' at 'h:mm a" && short.numbering_system("arabext").format(&evening()).contains("۲۰۲۷"));
+}
+
+#[test]
+#[partial]
+fn calendars_have_names_of_their_own() {
+    let (shared, language) = (shared(), language());
+    let fields = Fields { year: Some(Form::Numeric), month: Some(Form::Short), day: Some(Form::Numeric), ..Fields::none() };
+    let of = |calendar: Calendar, shown: Shown<'static>| {
+        DateFormat::of_fields(&language.locale("en").unwrap(), &shared, calendar, HourCycle::H12, fields).format(&shown)
+    };
+    assert!(of(Calendar::Persian, Shown { era: 0, year: 1405, month: 10, day: 15, ..evening() }) == "Dey 15, 1405 AP");
+    // The Buddhist calendar has the Gregorian's months, and here no name for its era.
+    assert!(of(Calendar::Buddhist, Shown { era: 0, year: 2570, ..evening() }) == "Jan 5, 2570 0");
+}
+
+#[test]
+#[partial]
+fn zones_are_named_by_time_place_or_offset() {
+    let (shared, language) = (shared(), language());
+    let of = |form: ZoneForm, zone: ZoneShown<'static>| {
+        let fields = Fields { zone: Some(form), ..Fields::none() };
+        DateFormat::of_fields(&language.locale("en").unwrap(), &shared, Calendar::Gregorian, HourCycle::H12, fields).format(&Shown { zone, ..evening() })
+    };
+    let winter = evening().zone;
+    let summer = ZoneShown { offset: 7200, is_summer: true, ..winter };
+    assert!(of(ZoneForm::Long, winter) == "Central European Standard Time" && of(ZoneForm::Long, summer) == "Central European Summer Time");
+    assert!(of(ZoneForm::Long, ZoneShown { name: "Europe/Bonn", ..winter }) == "Central European Standard Time");
+    assert!(of(ZoneForm::LongGeneric, summer) == "Central European Time" && of(ZoneForm::ShortGeneric, winter) == "Germany Time");
+    assert!(of(ZoneForm::LongGeneric, ZoneShown { has_summer: false, ..winter }) == "Central European Standard Time");
+    // Before the zone went over to this time, and with no name at all.
+    assert!(of(ZoneForm::Long, ZoneShown { minute: 999, ..winter }) == "GMT+01:00" && of(ZoneForm::Short, winter) == "GMT+1");
+    assert!(of(ZoneForm::Long, ZoneShown { name: "Europe/Vienna", minute: 999, ..winter }) == "GMT+01:00");
+    assert!(of(ZoneForm::LongGeneric, ZoneShown { name: "", ..winter }) == "GMT+01:00");
+    assert!(of(ZoneForm::ShortGeneric, ZoneShown { name: "America/Port_of_Spain", ..winter }) == "Port of Spain Time");
+    let offset = |form: ZoneForm, offset: i32| of(form, ZoneShown { offset, ..winter });
+    assert!(offset(ZoneForm::ShortOffset, 0) == "GMT+0" && offset(ZoneForm::LongOffset, 0) == "GMT+00:00" && offset(ZoneForm::ShortOffset, -12_600) == "GMT-3:30");
+    assert!(offset(ZoneForm::LongOffset, 45_000) == "GMT+12:30" && offset(ZoneForm::ShortOffset, -75) == "GMT-0:01:15");
+}
+
+#[test]
+#[partial]
+fn a_range_of_dates_says_once_what_both_have() {
+    let (shared, language) = (shared(), language());
+    let locale = language.locale("en").unwrap();
+    let day = Fields { year: Some(Form::Numeric), month: Some(Form::Short), day: Some(Form::Numeric), ..Fields::none() };
+    let clock = Fields { hour: Some(Form::Numeric), minute: Some(Form::Numeric), ..Fields::none() };
+    let of = |fields: Fields, hours: HourCycle, end: Shown<'static>| {
+        told(&DateFormat::of_fields(&locale, &shared, Calendar::Gregorian, hours, fields).format_range_to_parts(&evening(), &end))
+    };
+    let twelve = HourCycle::H12;
+    assert!(of(day, twelve, Shown { day: 9, ..evening() }) == "month=Jan|literal= |<day=5|literal= – |>day=9|literal=, |year=2027");
+    assert!(of(day, twelve, Shown { month: 2, ..evening() }) == "<month=Jan|<literal= |<day=5|literal= – |>month=Feb|>literal= |>day=5|literal=, |year=2027");
+    assert!(of(day, twelve, Shown { hour: 23, ..evening() }) == "month=Jan|literal= |day=5|literal=, |year=2027" && of(day, twelve, evening()) == "month=Jan|literal= |day=5|literal=, |year=2027");
+    assert!(of(clock, twelve, Shown { hour: 23, ..evening() }) == "<hour=10|<literal=:|<minute=04|literal= – |>hour=11|>literal=:|>minute=04|literal= |dayPeriod=PM");
+    let morning = |fields: Fields, hours: HourCycle| {
+        told(&DateFormat::of_fields(&locale, &shared, Calendar::Gregorian, hours, fields).format_range_to_parts(&Shown { hour: 9, ..evening() }, &evening()))
+    };
+    assert!(morning(clock, HourCycle::H23) == "<hour=09|<literal=:|<minute=04|literal=–|>hour=22|>literal=:|>minute=04");
+    assert!(morning(clock, twelve).ends_with(">dayPeriod=PM") && morning(clock, twelve).contains("<dayPeriod=AM"));
+    // A day and a time: the day once, or both whole if it is another.
+    let both = Fields { hour: clock.hour, minute: clock.minute, ..day };
+    assert!(of(both, twelve, Shown { hour: 23, ..evening() }).starts_with("month=Jan|literal= |day=5|literal=, |year=2027|literal=, |<hour=10"));
+    assert!(of(both, twelve, Shown { day: 9, ..evening() }).starts_with("<month=Jan|<literal= |<day=5|<literal=, |<year=2027|<literal=, |<hour=10"));
+    // Times of two days need their dates.
+    assert!(of(clock, twelve, Shown { day: 9, ..evening() }).starts_with("<month=1|<literal=/|<day=5|<literal=/|<year=2027|<literal=, |<hour=10"));
+    // The month and day of two years have them too.
+    let without_year = Fields { year: None, ..day };
+    assert!(of(without_year, twelve, Shown { year: 2028, ..evening() }).contains("<year=2027|literal= – |>month=Jan"));
+}
+
+#[test]
+#[partial]
+fn a_tag_of_many_parts_is_read_at_once() {
+    // Each part stands twice, in no order. Sorting after each would take minutes.
+    let mut text = String::from("en-u");
+    for index in 0..60_000u32 {
+        text.push_str(&format!("-a{:05}", index.wrapping_mul(7919) % 30_000));
+    }
+    assert!(tag(&text).text().len() == 4 + 30_000 * 7);
 }
 
 #[test]

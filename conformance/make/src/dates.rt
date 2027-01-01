@@ -204,6 +204,11 @@ pub fn resolved(data: &str, locale: &str, texts: &mut Texts) {
         for width in WIDTHS {
             let join = spaced(&joins.at(width).text());
             put(texts, format!("date/gregory/join/{width}"), &join);
+            if width == "medium" {
+                // Before the times of a range.
+                put(texts, "date/gregory/link".to_string(), &spaced(&plain.at(width).text()));
+                put(texts, "date/generic/link".to_string(), &spaced(&others.at(width).text()));
+            }
             put(texts, format!("date/generic/join/{width}"), &if has_own { join } else { spaced(&others.at(width).text()) });
         }
         for (context, widths) in calendar.at("days").entries() {

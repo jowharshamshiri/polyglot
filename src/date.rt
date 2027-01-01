@@ -3,6 +3,7 @@
 
 //! Dates and times of day.
 
+use crate::between::{Between, between, sides};
 use crate::language::Locale;
 use crate::number::Width;
 use crate::part::{Part, PartKind, Source, push, text_of};
@@ -311,6 +312,54 @@ impl<'a> DateFormat<'a> {
         out
     }
 
+    /// The time from one date to another, as `Jan 5 – 9, 2027`. Two dates of which nothing differs that the format shows are
+    /// written as one.
+    pub fn format_range(&self, start: &Shown<'_>, end: &Shown<'_>) -> String {
+        text_of(&self.format_range_to_parts(start, end))
+    }
+
+    /// The same in parts, each with the date that it belongs to.
+    pub fn format_range_to_parts(&self, start: &Shown<'_>, end: &Shown<'_>) -> Vec<Part> {
+        let Some(differs) = difference(start, end) else { return self.format_to_parts(start) };
+        let patterns = Patterns::new(&self.locale, self.calendar.name());
+        let mut out = Vec::new();
+        match between(&patterns, &self.pattern, differs) {
+            Between::One => return self.format_to_parts(start),
+            Between::Both(pattern) => {
+                let text = patterns.text("between").unwrap_or("{0} – {1}");
+                let (before, rest) = text.split_once("{0}").unwrap_or(("", " – {1}"));
+                let (middle, after) = rest.split_once("{1}").unwrap_or((rest, ""));
+                push(&mut out, PartKind::Literal, before, Source::Shared);
+                self.write_side(&mut out, &pattern, start, Source::Start);
+                push(&mut out, PartKind::Literal, middle, Source::Shared);
+                self.write_side(&mut out, &pattern, end, Source::End);
+                push(&mut out, PartKind::Literal, after, Source::Shared);
+            }
+            Between::Pattern(pattern) => {
+                let Some((first, second, third, fourth)) = sides(&pattern) else { return self.format_to_parts(start) };
+                let part = |from: usize, to: usize| pattern.get(from..to).unwrap_or(&[]);
+                self.write(&mut out, part(0, first), start, Source::Shared);
+                self.write(&mut out, part(first, second), start, Source::Start);
+                self.write(&mut out, part(second, third), start, Source::Shared);
+                self.write(&mut out, part(third, fourth), end, Source::End);
+                self.write(&mut out, part(fourth, pattern.len()), end, Source::Shared);
+            }
+        }
+        out
+    }
+
+    /// Writes a whole date of a range. Text before its first field and after its last, as `Uhr`, is of neither date.
+    fn write_side(&self, out: &mut Vec<Part>, pattern: &[Piece], shown: &Shown<'_>, source: Source) {
+        let is_text = |index: usize| matches!(pattern.get(index), Some(Piece::Text(_)));
+        let first = if is_text(0) { 1 } else { 0 };
+        let count = pattern.len();
+        let last = if count > 1 && is_text(count.saturating_sub(1)) { count.saturating_sub(1) } else { count };
+        let part = |from: usize, to: usize| pattern.get(from..to).unwrap_or(&[]);
+        self.write(out, part(0, first), shown, Source::Shared);
+        self.write(out, part(first, last), shown, source);
+        self.write(out, part(last, count), shown, Source::Shared);
+    }
+
     fn write(&self, out: &mut Vec<Part>, pattern: &[Piece], shown: &Shown<'_>, source: Source) {
         let mut has_minutes = false;
         for piece in pattern {
@@ -481,6 +530,31 @@ impl<'a> DateFormat<'a> {
             }
         }
         out
+    }
+}
+
+/// The largest field in which two dates differ.
+fn difference(start: &Shown<'_>, end: &Shown<'_>) -> Option<Field> {
+    if start.era != end.era {
+        Some(Field::Era)
+    } else if start.year != end.year {
+        Some(Field::Year)
+    } else if start.month != end.month {
+        Some(Field::Month)
+    } else if start.day != end.day {
+        Some(Field::Day)
+    } else if (start.hour < 12) != (end.hour < 12) {
+        Some(Field::Period)
+    } else if start.hour != end.hour {
+        Some(Field::Hour)
+    } else if start.minute != end.minute {
+        Some(Field::Minute)
+    } else if start.second != end.second {
+        Some(Field::Second)
+    } else if start.millisecond != end.millisecond {
+        Some(Field::Fraction)
+    } else {
+        None
     }
 }
 

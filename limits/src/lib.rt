@@ -8,6 +8,7 @@
 #![total]
 
 use polyglot::{
+    Calendar, DateFormat, DateStyle, Fields, Form, HourCycle, Shown, ZoneForm, hour_cycle,
     CurrencyDisplay, DataError, Decimal, Found, Grouping, Language, ListFormat, ListKind, Locale, MAX_DIGITS, MAX_EXPONENT, Notation,
     NumberFormat, Part, PartKind, Plural, PluralKind, Precision, Priority, RelativeFormat, RoundingMode, Shared, SignDisplay, Style, Table,
     Tag, TagError, TimeUnit, UNITS, Width, text_of, write,
@@ -104,7 +105,28 @@ pub fn words(locale: &Locale<'_>, shared: &Shared, value: &Decimal, items: &[&st
     (list.format(items), list.format_to_parts(items).len(), times.format(value, TimeUnit::Day), times.format_to_parts(value, TimeUnit::Week).len())
 }
 
+pub fn dates(locale: &Locale<'_>, shared: &Shared, start: &Shown<'_>, end: &Shown<'_>) -> Vec<String> {
+    let hours = hour_cycle(shared, "en", "US");
+    let fields = Fields { year: Some(Form::Numeric), month: Some(Form::Long), zone: Some(ZoneForm::Short), ..Fields::none() };
+    let format = DateFormat::of_fields(locale, shared, Calendar::Persian, hours, fields).numbering_system("latn");
+    let style = DateFormat::of_styles(locale, shared, Calendar::Gregorian, HourCycle::H23, Some(DateStyle::Full), None);
+    let mut out = Vec::new();
+    out.push(format.pattern());
+    out.push(format.format(start));
+    out.push(text_of(&format.format_to_parts(end)));
+    out.push(style.format_range(start, end));
+    out.push(text_of(&style.format_range_to_parts(start, end)));
+    out.push(String::from(Calendar::Roc.name()));
+    out
+}
+
 // README.md's examples, as they stand there.
+
+/// A day, as `January 1, 2027` in English and `۱۱ دی ۱۴۰۵` in Persian by its own calendar.
+pub fn day(shared: &Shared, language: &Language, name: &str, calendar: Calendar, shown: &Shown<'_>) -> Option<String> {
+    let locale = language.locale(name)?;
+    Some(DateFormat::of_styles(&locale, shared, calendar, HourCycle::H23, Some(DateStyle::Long), None).format(shown))
+}
 
 /// A price in euros, as `1.234,50 €` in German and `€۱٬۲۳۴٫۵۰` in Persian with its own digits.
 pub fn price(shared: &Shared, language: &Language, name: &str, amount: &str) -> Option<String> {

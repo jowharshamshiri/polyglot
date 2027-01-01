@@ -13,6 +13,7 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod between;
 mod date;
 mod decimal;
 mod error;

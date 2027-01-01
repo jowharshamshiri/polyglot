@@ -332,18 +332,27 @@ impl<'a> Patterns<'a> {
         })
     }
 
-    /// The pattern for the fields that are asked for.
+    /// The pattern for the fields that are asked for, with hours of as many digits.
     pub fn best(&self, wanted: &Skeleton) -> Vec<Piece> {
+        self.found(wanted, true)
+    }
+
+    /// The same with hours as the language has them.
+    pub fn best_plain(&self, wanted: &Skeleton) -> Vec<Piece> {
+        self.found(wanted, false)
+    }
+
+    fn found(&self, wanted: &Skeleton, sets_hours: bool) -> Vec<Piece> {
         let Some(nearest) = self.nearest(wanted) else { return Vec::new() };
         if nearest.missing.is_empty() && !nearest.has_more {
-            return adjusted(&nearest, wanted);
+            return adjusted(&nearest, wanted, sets_hours);
         }
         let (date, time) = (wanted.part(false), wanted.part(true));
         if time.letters.is_empty() {
-            return self.completed(&date);
+            return self.completed(&date, sets_hours);
         }
         if date.letters.is_empty() {
-            return self.completed(&time);
+            return self.completed(&time, sets_hours);
         }
         // How date and time are joined goes by how long the date is.
         let width = match date.letter(Field::Month) {
@@ -351,7 +360,7 @@ impl<'a> Patterns<'a> {
             Some(month) if month.count == 3 => "medium",
             _ => "short",
         };
-        self.joined(width, &self.completed(&date), &self.completed(&time))
+        self.joined(width, &self.completed(&date, sets_hours), &self.completed(&time, sets_hours))
     }
 
     /// A date and a time in one pattern.
@@ -360,9 +369,9 @@ impl<'a> Patterns<'a> {
     }
 
     /// The nearest pattern, with each field that it lacks added by a pattern of its own.
-    fn completed(&self, wanted: &Skeleton) -> Vec<Piece> {
+    fn completed(&self, wanted: &Skeleton, sets_hours: bool) -> Vec<Piece> {
         let Some(nearest) = self.nearest(wanted) else { return Vec::new() };
-        let mut out = adjusted(&nearest, wanted);
+        let mut out = adjusted(&nearest, wanted, sets_hours);
         let mut missing = nearest.missing;
         for _ in FIELDS {
             let Some(&last) = missing.last() else { break };
@@ -375,7 +384,7 @@ impl<'a> Patterns<'a> {
             let pattern = self.text(&join(&["append/", append])).unwrap_or("{0} {1}");
             let mut third = Vec::new();
             third.push(Piece::Text(String::from(word)));
-            out = filled(pattern, &[&out, &adjusted(&next, wanted), &third]);
+            out = filled(pattern, &[&out, &adjusted(&next, wanted, sets_hours), &third]);
             missing = next.missing;
         }
         out
@@ -412,7 +421,7 @@ pub fn filled(pattern: &str, parts: &[&[Piece]]) -> Vec<Piece> {
 }
 
 /// The pattern with its fields as wide as they are asked for, where that is another width than the pattern was known for.
-fn adjusted(found: &Nearest, wanted: &Skeleton) -> Vec<Piece> {
+fn adjusted(found: &Nearest, wanted: &Skeleton, sets_hours: bool) -> Vec<Piece> {
     let mut out = Vec::new();
     for piece in found.pattern.as_slice() {
         let Piece::Field(own) = piece else {
@@ -431,6 +440,7 @@ fn adjusted(found: &Nearest, wanted: &Skeleton) -> Vec<Piece> {
         let keeps = match field {
             // Minutes and seconds are as the language has them in this place.
             Field::Minute | Field::Second => true,
+            Field::Hour if !sets_hours => true,
             _ => known.map_or(0, |letter| letter.count) == count || (kind > 0) != is_known_number,
         };
         let letter = match field {
