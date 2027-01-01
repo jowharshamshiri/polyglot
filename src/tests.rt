@@ -203,7 +203,14 @@ fa|date/gregory/skeletons=s
 fa|symbol/latn/decimal=,
 fa|symbol/latn/plusSign=\u{200e}+
 he|=he|
-he|list/and/long/two={0} ו{1}";
+he|list/and/long/two={0} ו{1}
+ko|=ko|
+ko|date/gregory/between={0} ~ {1}
+ko|date/gregory/has/Hms=HH:mm:ss
+ko|date/gregory/has/yMd=y. M. d.
+ko|date/gregory/join/short={1} {0}
+ko|date/gregory/link={1} {0}
+ko|date/gregory/skeletons=Hms yMd";
 
 /// A data file with the lines `key=text`, in the order of their keys.
 #[partial]
@@ -822,6 +829,10 @@ fn a_range_of_dates_says_once_what_both_have() {
     assert!(!of(seconds, twelve, later).contains("literal= – "));
     let whole = of(Fields { second: seconds.second, ..both }, twelve, Shown { second: 59, ..evening() });
     assert!(whole.starts_with("month=Jan|literal= |day=5|literal=, |year=2027|literal=, |<hour=10") && whole.ends_with(">second=59|>literal= |>dayPeriod=PM"));
+    // The last point is the date's own, and not of what stands between it and the time.
+    let all = Fields { year: Some(Form::Numeric), month: Some(Form::Numeric), day: Some(Form::Numeric), second: seconds.second, ..clock };
+    let korean = DateFormat::of_fields(&language.locale("ko").unwrap(), &shared, Calendar::Gregorian, HourCycle::H23, all);
+    assert!(korean.format_range(&evening(), &Shown { second: 59, ..evening() }) == "2027. 1. 5. 22:04:09 ~ 22:04:59");
     // The month and day of two years have them too.
     let without_year = Fields { year: None, ..day };
     assert!(of(without_year, twelve, Shown { year: 2028, ..evening() }).contains("<year=2027|literal= – |>month=Jan"));
