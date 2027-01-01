@@ -110,6 +110,7 @@ pub fn dates(locale: &Locale<'_>, shared: &Shared, start: &Shown<'_>, end: &Show
     let fields = Fields { year: Some(Form::Numeric), month: Some(Form::Long), zone: Some(ZoneForm::Short), ..Fields::none() };
     let format = DateFormat::of_fields(locale, shared, Calendar::Persian, hours, fields).numbering_system("latn");
     let style = DateFormat::of_styles(locale, shared, Calendar::Gregorian, HourCycle::H23, Some(DateStyle::Full), None);
+    let style = DateFormat::of_pattern(locale, shared, Calendar::Gregorian, &style.pattern());
     let mut out = Vec::new();
     out.push(format.pattern());
     out.push(format.format(start));

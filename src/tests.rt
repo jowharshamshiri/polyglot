@@ -728,6 +728,10 @@ fn whole_styles_are_the_language_s_own() {
     assert!(of(HourCycle::H12, Some(DateStyle::Full), Some(DateStyle::Short)) == "Tuesday, January 5, 2027 at 10:04 PM");
     assert!(of(HourCycle::H23, None, Some(DateStyle::Short)) == "22:04" && of(HourCycle::H11, None, Some(DateStyle::Short)) == "10:04 PM");
     let short = DateFormat::of_styles(&language.locale("en").unwrap(), &shared, Calendar::Gregorian, HourCycle::H12, Some(DateStyle::Full), Some(DateStyle::Short));
+    // The pattern alone makes the same format, with letters that are text in it and with a quote.
+    let again = |pattern: &str| DateFormat::of_pattern(&language.locale("en").unwrap(), &shared, Calendar::Gregorian, pattern);
+    assert!(again(&short.pattern()).format(&evening()) == "Tuesday, January 5, 2027 at 10:04 PM" && again(&short.pattern()).pattern() == short.pattern());
+    assert!(again("H 'o''clock'").format(&evening()) == "22 o'clock" && again(&again("H 'o''clock'").pattern()).format(&evening()) == "22 o'clock");
     assert!(short.pattern() == "EEEE, MMMM d, y' at 'h:mm a" && short.numbering_system("arabext").format(&evening()).contains("۲۰۲۷"));
 }
 

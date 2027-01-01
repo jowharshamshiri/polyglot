@@ -229,6 +229,7 @@ mutant range-month a_range_of_dates_says_once_what_both_have date.rt '    } else
         Some(Field::Month)' '    } else if start.month != end.month {
         Some(Field::Day)'
 
+mutant pattern-again whole_styles_are_the_language_s_own date.rt 'DateFormat::new(locale, shared, calendar, pieces(pattern))' 'DateFormat::new(locale, shared, calendar, Vec::new())'
 status=0
 (cd "$work" && "$root/tools/bazel.sh" test --keep_going --jobs="${JOBS:-4}" --test_output=errors //...) > "$work/build.log" 2>&1 || status=$?
 (cd "$work" && "$root/tools/bazel.sh" shutdown)

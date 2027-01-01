@@ -283,7 +283,17 @@ fn date(shared: &Shared, locale: &Locale<'_>, system: Option<&str>, options: &st
         Some(system) => format.numbering_system(system),
         None => format,
     };
-    if parts.len() > 14 { joined(&format.format_range_to_parts(&shown(0), &shown(14))) } else { joined(&format.format_to_parts(&shown(0))) }
+    let write = |format: &DateFormat<'_>| {
+        if parts.len() > 14 { joined(&format.format_range_to_parts(&shown(0), &shown(14))) } else { joined(&format.format_to_parts(&shown(0))) }
+    };
+    let text = write(&format);
+    let again = DateFormat::of_pattern(locale, shared, calendar, &format.pattern());
+    let again = match system {
+        Some(system) => again.numbering_system(system),
+        None => again,
+    };
+    assert!(write(&again) == text, "{} writes otherwise when it is made again", format.pattern());
+    text
 }
 
 /// The text of an answer without what its parts are.

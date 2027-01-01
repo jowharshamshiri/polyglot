@@ -263,6 +263,12 @@ impl<'a> DateFormat<'a> {
         DateFormat::new(locale, shared, calendar, pattern)
     }
 
+    /// Writes by a pattern that `pattern` gave for the same locale and calendar. To find the pattern is most of the work of `of_fields` and
+    /// `of_styles`, so a program that cannot keep the format itself can keep this.
+    pub fn of_pattern(locale: &Locale<'a>, shared: &'a Shared, calendar: Calendar, pattern: &str) -> DateFormat<'a> {
+        DateFormat::new(locale, shared, calendar, pieces(pattern))
+    }
+
     fn new(locale: &Locale<'a>, shared: &'a Shared, calendar: Calendar, pattern: Vec<Piece>) -> DateFormat<'a> {
         let digits = crate::number::digits_in("0123456789");
         let format = DateFormat { locale: locale.clone(), shared, calendar, system: String::from("latn"), digits, pattern };
