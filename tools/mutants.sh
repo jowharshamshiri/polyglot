@@ -134,6 +134,7 @@ mutant group-least digits_are_grouped_by_the_language number.rt 'count >= first.
 mutant group-others digits_are_grouped_by_the_language pattern.rt 'if commas > 1 { sizes.1 } else { count }' 'count'
 mutant group-two digits_are_grouped_by_the_language number.rt 'Grouping::MinTwo => least.max(2),' 'Grouping::MinTwo => least,'
 mutant root-symbols digits_are_grouped_by_the_language number.rt 'match locale.get(&[&key]).or(shared.text(&key)) {' 'match locale.get(&[&key]) {'
+mutant pattern-of-root a_numbering_system_can_be_asked_for number.rt 'self.locale.get(&[&key]).or(self.shared.text(&key)).or(' 'self.locale.get(&[&key]).or('
 mutant system-unknown a_numbering_system_can_be_asked_for number.rt '            self.system = String::from(system);
         }' '        }
         self.system = String::from(system);'

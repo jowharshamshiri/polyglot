@@ -14,7 +14,7 @@ toolchain 0.33.440, `curl`, `unzip` and, for the comparison, a Node.js with ICU 
 ## What is compared
 
 Each locale of the languages that Node.js has too, 294: 15 to 27 numbers in each notation, style and way to show a sign; 11 currencies in 4 ways; 45 units and 5 pairs of units in 3 widths; ranges;
-the plurals of 136 numbers; lists; and times from now. In English also every rounding mode with digits after the decimal sign, significant digits, both, and 14 increments. Then the
+the plurals of 136 numbers; lists; and times from now. Some numbers and dates are also asked for in the digits `latn`, `arab`, `arabext` and `beng`. In English also every rounding mode with digits after the decimal sign, significant digits, both, and 14 increments. Then the
 canonical, longest and shortest form of 12,982 tags: each alias and each likely subtag of CLDR, and some made to be difficult.
 
 Of dates, in each locale: every style of dates and times; 40 choices of fields, those with an hour in every way to count hours; four calendars; the names of 12 time zones in six forms; and 200 ranges or so. What
@@ -26,7 +26,7 @@ Node.js writes as a narrow space before `PM` is compared as a plain one, which C
 
 | How often | Why |
 |---|---|
-| 2,785 | **Signs of one currency used for others.** Some locales have a pattern or signs for the currency of their region: `€1.00` in European English, `1$00` for the escudo of Cape Verde. ICU uses them for every currency there, as in `1234$50 US$`, or with the root's signs in place of the locale's |
+| 3,085 | **Signs of one currency used for others.** Some locales have a pattern or signs for the currency of their region: `€1.00` in European English, `1$00` for the escudo of Cape Verde. ICU uses them for every currency there, as in `1234$50 US$`, or with the root's signs in place of the locale's |
 | 976 | **The currency twice.** In the same locales ICU writes `US$ 1,00 US dollars` |
 | 746 | **Parts of a range.** The text is the same, but ICU's list of parts is one character off after a space that it puts between a currency's letters and the digits |
 | 44 | **The name of a currency beside a shortened number.** For -1234, ICU takes the Russian form of 1234, `1,2 тыс. доллара США`; for 1200, and always in polyglot, it is `долларов` |
@@ -42,3 +42,8 @@ Node.js writes as a narrow space before `PM` is compared as a plain one, which C
 | 2 | **ICU's own:** it makes `-u-va-posix` of the variant `posix`, and refuses a private part that begins with `lvariant` |
 
 `src/main.rt` knows these by locale and option. Anything else fails the run.
+
+## Where the texts are from
+
+CLDR's JSON has most of them. Its XML has the signs and patterns for digits that are not the language's own, as the comma that Swedish keeps with Persian digits. `make/` takes those from there, and leaves out, as the JSON
+does, what CLDR calls an unconfirmed or provisional draft.

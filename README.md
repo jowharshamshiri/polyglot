@@ -143,8 +143,8 @@ not trust where a file comes from, check it by a hash first.
 - **In bounds:** every index, slice and sum.
 - **Nothing beside their results:** the functions allocate, and read and write no file, clock or device (`specs/Allows.antt`).
 
-**Only tested:** that the answers are CLDR's. The repository's `conformance/` compares polyglot with ICU, the library that most browsers use, as Node.js has it: 619,528 numbers, plurals, lists and
-times from now and 199,332 dates and ranges of dates in 294 locales, and the canonical, longest and shortest form of 12,982 tags. 4,873 answers differ, each for a reason that `conformance/README.md` names. That comparison was made
+**Only tested:** that the answers are CLDR's. The repository's `conformance/` compares polyglot with ICU, the library that most browsers use, as Node.js has it: 628,936 numbers, plurals, lists and
+times from now and 206,388 dates and ranges of dates in 294 locales, and the canonical, longest and shortest form of 12,982 tags. 5,173 answers differ, each for a reason that `conformance/README.md` names. That comparison was made
 with the texts of CLDR 48.2.3, since no ICU with 49 was there. CLDR 49's own are checked by the program that makes the files: it stops at what it does not expect, and reads each text back.
 
 Rattle is experimental research software: a proof is checked by that toolchain, under the assumptions that the toolchain's proof report

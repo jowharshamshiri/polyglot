@@ -40,6 +40,7 @@ likely/und-Arab=ar-Arab-EG
 likely/zh=zh-Hans-CN
 likely/zh-Hant=zh-Hant-TW
 likely/zh-TW=zh-Hant-TW
+pattern/arabext/percent=%#,##0
 symbol/arabext/decimal=٫
 symbol/arabext/group=٬
 symbol/arabext/minusSign=\u{200e}-\u{200e}
@@ -488,6 +489,9 @@ fn a_numbering_system_can_be_asked_for() {
     assert!(format.format(&number("12")) == "۱۲");
     assert!(format.clone().numbering_system("latn").format(&number("12")) == "12");
     assert!(format.numbering_system("none").format(&number("1.2")) == "۱٫۲");
+    // A pattern that all languages share for these digits goes before the locale's own for ordinary ones.
+    let percent = NumberFormat::new(&language.locale("en").unwrap(), &shared).style(Style::Percent);
+    assert!(percent.format(&number("0.12")) == "12%" && percent.numbering_system("arabext").format(&number("0.12")) == "%۱۲");
 }
 
 #[test]
