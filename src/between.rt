@@ -175,7 +175,9 @@ fn shows(skeleton: &Skeleton, differs: Field) -> bool {
 /// How a range is written whose largest difference is in a field, for a format with a pattern.
 pub fn between(patterns: &Patterns<'_>, pattern: &[Piece], differs: Field) -> Between {
     let whole = skeleton_of(pattern);
-    if !shows(&whole, differs) {
+    // No language has a range for fractions of a second, so such times are both whole.
+    let fraction = fraction_of(pattern);
+    if !shows(&whole, differs) && !(differs == Field::Fraction && fraction.is_some()) {
         return Between::One;
     }
     let (date, time) = (whole.part(false), whole.part(true));
@@ -200,14 +202,25 @@ pub fn between(patterns: &Patterns<'_>, pattern: &[Piece], differs: Field) -> Be
                 wanted = with(&wanted, letter);
             }
         }
-        return Between::Both(patterns.best_plain(&of_pattern(pattern, wanted)));
+        return Between::Both(patterns.best_plain(&with_fraction(of_pattern(pattern, wanted), fraction)));
     }
     if is_time {
-        let Some(found) = known(patterns, &time, differs) else { return both(patterns, pattern, whole) };
+        let found = if fraction.is_some() { None } else { known(patterns, &time, differs) };
         if date.letters.is_empty() {
-            return Between::Pattern(found);
+            return match found {
+                Some(found) => Between::Pattern(found),
+                None => both(patterns, pattern, whole, fraction),
+            };
         }
-        let day = patterns.best_plain(&of_pattern(pattern, date));
+        let (found, own) = match found {
+            Some(found) => (found, None),
+            None => {
+                let clock = patterns.best_plain(&with_fraction(of_pattern(pattern, time), fraction));
+                // The day is then written as the format itself has it.
+                (filled(patterns.text("between").unwrap_or("{0} – {1}"), &[&clock, &clock]), days_of(patterns, pattern))
+            }
+        };
+        let day = own.unwrap_or_else(|| patterns.best_plain(&of_pattern(pattern, date)));
         return Between::Pattern(filled(patterns.text("link").unwrap_or("{1}, {0}"), &[&found, &day]));
     }
     // A date: if nothing is known for the difference, it is for the date with that field too.
@@ -222,12 +235,70 @@ pub fn between(patterns: &Patterns<'_>, pattern: &[Piece], differs: Field) -> Be
     }
     match known(patterns, &wanted, differs) {
         Some(found) => Between::Pattern(found),
-        None => both(patterns, pattern, whole),
+        None => both(patterns, pattern, whole, fraction),
     }
 }
 
-fn both(patterns: &Patterns<'_>, pattern: &[Piece], whole: Skeleton) -> Between {
-    Between::Both(patterns.best_plain(&of_pattern(pattern, whole)))
+fn both(patterns: &Patterns<'_>, pattern: &[Piece], whole: Skeleton, fraction: Option<Letter>) -> Between {
+    Between::Both(patterns.best_plain(&with_fraction(of_pattern(pattern, whole), fraction)))
+}
+
+/// The date in a pattern of a date and a time, which stands before the time; None if it does not, or if the two are not joined as the
+/// language joins them.
+fn days_of(patterns: &Patterns<'_>, pattern: &[Piece]) -> Option<Vec<Piece>> {
+    let mut found: Option<(usize, usize)> = None;
+    for index in 0..pattern.len() {
+        let Some(Piece::Field(letter)) = pattern.get(index) else { continue };
+        if matches!(meaning(*letter)?.0, Field::Era | Field::Year | Field::Month | Field::Day | Field::Weekday) {
+            let end = index.saturating_add(1);
+            found = Some((found.map_or(index, |found| found.0), end));
+        }
+    }
+    let (from, to) = found?;
+    let days = pattern.get(from..to)?;
+    for piece in days {
+        if let Piece::Field(letter) = piece {
+            if !matches!(meaning(*letter)?.0, Field::Era | Field::Year | Field::Month | Field::Day | Field::Weekday) {
+                return None;
+            }
+        }
+    }
+    let mut out = days.to_vec();
+    // What stands after the last field is the date's own, as in `5日`, but for what joins the two.
+    let Some(Piece::Text(after)) = pattern.get(to) else { return None };
+    let mut own: Option<&str> = None;
+    for width in ["full", "long", "medium", "short"] {
+        let Some(text) = patterns.text(&join(&["join/", width])) else { continue };
+        let Some(link) = text.strip_prefix("{1}").and_then(|text| text.strip_suffix("{0}")) else { continue };
+        let Some(rest) = after.strip_suffix(link) else { continue };
+        if own.map_or(true, |own| rest.len() < own.len()) {
+            own = Some(rest);
+        }
+    }
+    let own = own?;
+    if !own.is_empty() {
+        out.push(Piece::Text(String::from(own)));
+    }
+    Some(out)
+}
+
+/// The fraction of a second in a pattern.
+fn fraction_of(pattern: &[Piece]) -> Option<Letter> {
+    for piece in pattern {
+        if let Piece::Field(letter) = piece {
+            if letter.letter == 'S' {
+                return Some(*letter);
+            }
+        }
+    }
+    None
+}
+
+fn with_fraction(mut skeleton: Skeleton, fraction: Option<Letter>) -> Skeleton {
+    if let Some(letter) = fraction {
+        skeleton.letters.push(letter);
+    }
+    skeleton
 }
 
 /// The fields with the letters and widths that a pattern has for them.

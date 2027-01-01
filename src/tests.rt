@@ -714,7 +714,11 @@ fn parts_of_the_day_have_names() {
     let part = |hour: u8, minute: u8| {
         dated(HourCycle::H12, Fields { hour: Some(Form::Numeric), day_period: Some(Form::Short), ..Fields::none() }, &Shown { hour, minute, second: 0, ..evening() })
     };
-    assert!(part(22, 0) == "10 at night" && part(3, 0) == "3 at night" && part(6, 0) == "6 AM" && part(12, 30) == "12 noon" && part(0, 0) == "12 midnight");
+    assert!(part(22, 0) == "10 at night" && part(3, 0) == "3 at night" && part(6, 0) == "6 AM" && part(12, 30) == "12 noon" && part(0, 0) == "12 at night");
+    // Alone, or with a day, it brings no hour.
+    let alone = Fields { day_period: Some(Form::Short), ..Fields::none() };
+    assert!(dated(HourCycle::H12, alone, &evening()) == "at night");
+    assert!(dated(HourCycle::H12, Fields { day: Some(Form::Numeric), ..alone }, &evening()) == "5, at night");
 }
 
 #[test]
@@ -798,6 +802,15 @@ fn a_range_of_dates_says_once_what_both_have() {
     assert!(of(both, twelve, Shown { day: 9, ..evening() }).starts_with("<month=Jan|<literal= |<day=5|<literal=, |<year=2027|<literal=, |<hour=10"));
     // Times of two days need their dates.
     assert!(of(clock, twelve, Shown { day: 9, ..evening() }).starts_with("<month=1|<literal=/|<day=5|<literal=/|<year=2027|<literal=, |<hour=10"));
+    // No language has a range for seconds or for fractions of one: the times are both whole, and the day stands once.
+    let seconds = Fields { second: Some(Form::Numeric), ..clock };
+    let fraction = Fields { second: Some(Form::Numeric), fraction: 1, ..Fields::none() };
+    let later = Shown { millisecond: 900, ..evening() };
+    let (one, other) = (of(fraction, twelve, later), of(fraction, twelve, evening()));
+    assert!(one.contains("literal= – |>second=") && one.ends_with(">fractionalSecond=9") && !other.contains("literal= – "));
+    assert!(!of(seconds, twelve, later).contains("literal= – "));
+    let whole = of(Fields { second: seconds.second, ..both }, twelve, Shown { second: 59, ..evening() });
+    assert!(whole.starts_with("month=Jan|literal= |day=5|literal=, |year=2027|literal=, |<hour=10") && whole.ends_with(">second=59|>literal= |>dayPeriod=PM"));
     // The month and day of two years have them too.
     let without_year = Fields { year: None, ..day };
     assert!(of(without_year, twelve, Shown { year: 2028, ..evening() }).contains("<year=2027|literal= – |>month=Jan"));

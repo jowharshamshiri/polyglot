@@ -507,11 +507,15 @@ impl<'a> DateFormat<'a> {
         let mut found = None;
         for rule in rules.split(';') {
             let (name, times) = rule.split_once(' ')?;
+            // Midnight has a name, which could be of the day before or after, and no program writes it.
+            if name == "midnight" {
+                continue;
+            }
             let (from, to) = times.split_once(' ')?;
             let (from, to) = (from.parse::<u32>().ok()?, to.parse::<u32>().ok()?);
             let is_in = if from < to { from <= hour && hour < to } else { from <= hour || hour < to };
             if from == to {
-                // Noon and midnight are moments.
+                // Noon is a moment.
                 if is_whole && hour == from % 24 {
                     return Some(name);
                 }

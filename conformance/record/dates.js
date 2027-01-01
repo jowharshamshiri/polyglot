@@ -71,6 +71,9 @@ const named = options => Object.entries(options).map(([k, v]) => LETTER[k] ? `${
 const FROM = at(2027, 0, 5, 9);
 const DAYS = [[FROM, at(2027, 0, 5, 9)], [FROM, at(2027, 0, 9, 9)], [FROM, at(2027, 1, 9, 9)], [FROM, at(2028, 2, 21, 9)]];
 const TIMES = [[FROM, at(2027, 0, 5, 9, 30)], [FROM, at(2027, 0, 5, 11)], [FROM, at(2027, 0, 5, 15, 45)], [FROM, at(2027, 0, 5, 9, 0, 5)], [FROM, at(2027, 0, 9, 11)], [FROM, at(2028, 2, 21, 11)]];
+const FRACTIONS = [[FROM + 234, FROM + 256], [FROM + 234, FROM + 567], [FROM, FROM + 5234], [FROM, FROM + 1800567], [FROM, FROM + 25200001], [FROM, at(2027, 0, 9, 11)]];
+// Midnight, and after it, have no name of their own, unlike noon.
+const PERIODS = MOMENTS.concat([[at(2027, 0, 5, 0), "UTC"], [at(2027, 0, 5, 0, 30), "UTC"], [at(2027, 0, 5, 12, 30), "UTC"], [at(2027, 0, 5, 3), "UTC"]]);
 const STYLES = ["full", "long", "medium", "short"];
 const two = MOMENTS.slice(0, 2);
 
@@ -94,6 +97,9 @@ for (const tag of tags) {
       { year: "numeric", month: "short" }, { month: "long" }, { month: "numeric" }, { year: "numeric" }, { day: "numeric" }, { weekday: "long" }]) ranges(tag, calendar, named(options).join(","), options, DAYS);
     for (const options of [{ hour: "numeric" }, { hour: "numeric", minute: "2-digit" }, { hour: "numeric", minute: "numeric", second: "numeric" }, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
       { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }]) ranges(tag, calendar, named(options).join(","), options, TIMES);
+    for (const options of [{ minute: "numeric", second: "numeric", fractionalSecondDigits: 1 }, { second: "numeric", fractionalSecondDigits: 3 }, { hour: "numeric", minute: "numeric", second: "numeric", fractionalSecondDigits: 2 },
+      { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", fractionalSecondDigits: 3 }, { minute: "numeric", second: "numeric" },
+      { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }]) ranges(tag, calendar, named(options).join(","), options, FRACTIONS);
     for (const options of [{ dateStyle: "medium", timeStyle: "short" }, { dateStyle: "full", timeStyle: "short" }, { timeStyle: "short" }, { timeStyle: "medium" }]) ranges(tag, calendar, named(options).join(" "), options, TIMES);
     for (const timeStyle of STYLES) {
       for (const hours of ["", "h12", "h23"]) line(tag, calendar, hours, `time=${timeStyle}`, { timeStyle }, MOMENTS);
@@ -112,7 +118,10 @@ for (const tag of tags) {
       for (const options of [{ second: "numeric", fractionalSecondDigits: 2 }, { hour: "numeric", minute: "numeric", second: "numeric", fractionalSecondDigits: 3 },
         { year: "numeric", month: "long", day: "numeric" }, { hour: "numeric", timeZoneName: "longOffset" }]) fields(`${tag}-u-nu-${system}`, calendar, "", options, two);
     }
-    for (const dayPeriod of ["short", "long", "narrow"]) fields(tag, calendar, "h12", { hour: "numeric", dayPeriod }, MOMENTS);
+    for (const dayPeriod of ["short", "long", "narrow"]) {
+      for (const options of [{ hour: "numeric", dayPeriod }, { hour: "numeric", minute: "2-digit", dayPeriod }]) fields(tag, calendar, "h12", options, PERIODS);
+      for (const options of [{ dayPeriod }, { day: "numeric", dayPeriod }, { year: "numeric", month: "long", day: "numeric", dayPeriod }]) fields(tag, calendar, "", options, PERIODS);
+    }
     for (const timeZoneName of ["short", "long", "shortOffset", "longOffset", "shortGeneric", "longGeneric"]) {
       fields(tag, calendar, "", { timeZoneName, year: "numeric", month: "numeric", day: "numeric" }, MOMENTS.concat(MORE_ZONES.map(zone => [at(2026, 6, 31, 12), zone])));
     }

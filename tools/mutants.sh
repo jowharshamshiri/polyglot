@@ -229,7 +229,12 @@ mutant range-month a_range_of_dates_says_once_what_both_have date.rt '    } else
         Some(Field::Month)' '    } else if start.month != end.month {
         Some(Field::Day)'
 
-mutant pattern-again whole_styles_are_the_language_s_own date.rt 'DateFormat::new(locale, shared, calendar, pieces(pattern))' 'DateFormat::new(locale, shared, calendar, Vec::new())'
+mutant pattern-again whole_styles_are_the_language_s_own date.rt 'DateFormat::new(locale, shared, calendar, pieces(pattern))' 'DateFormat::new(locale, shared, calendar, Vec::new())'mutant period-midnight parts_of_the_day_have_names date.rt '            if name == "midnight" {' '            if false {'
+mutant period-alone parts_of_the_day_have_names skeleton.rt "if let [Letter { letter: 'B', count }]" "if let [Letter { letter: 'Q', count }]"
+mutant range-fraction a_range_of_dates_says_once_what_both_have between.rt '(differs == Field::Fraction && fraction.is_some())' '(false)'
+mutant range-fraction-shown a_range_of_dates_says_once_what_both_have between.rt '        skeleton.letters.push(letter);' ''
+mutant range-day-once a_range_of_dates_says_once_what_both_have between.rt '        out.push(Piece::Text(String::from(own)));' '        return None;'
+
 status=0
 (cd "$work" && "$root/tools/bazel.sh" test --keep_going --jobs="${JOBS:-4}" --test_output=errors //...) > "$work/build.log" 2>&1 || status=$?
 (cd "$work" && "$root/tools/bazel.sh" shutdown)

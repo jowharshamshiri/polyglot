@@ -370,6 +370,10 @@ impl<'a> Patterns<'a> {
 
     /// The nearest pattern, with each field that it lacks added by a pattern of its own.
     fn completed(&self, wanted: &Skeleton, sets_hours: bool) -> Vec<Piece> {
+        if let [Letter { letter: 'B', count }] = *wanted.letters.as_slice() {
+            // No language has a pattern for the part of the day alone: the nearest ones have hours.
+            return vec![Piece::Field(Letter { letter: 'B', count })];
+        }
         let Some(nearest) = self.nearest(wanted) else { return Vec::new() };
         let mut out = adjusted(&nearest, wanted, sets_hours);
         let mut missing = nearest.missing;

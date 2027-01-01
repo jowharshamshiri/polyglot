@@ -17,7 +17,7 @@ Each locale of the languages that Node.js has too, 294: 15 to 27 numbers in each
 the plurals of 136 numbers; lists; and times from now. Some numbers and dates are also asked for in the digits `latn`, `arab`, `arabext` and `beng`. In English also every rounding mode with digits after the decimal sign, significant digits, both, and 14 increments. Then the
 canonical, longest and shortest form of 12,982 tags: each alias and each likely subtag of CLDR, and some made to be difficult.
 
-Of dates, in each locale: every style of dates and times; 40 choices of fields, those with an hour in every way to count hours; four calendars; the names of 12 time zones in six forms; and 200 ranges or so. What
+Of dates, in each locale: every style of dates and times; 40 choices of fields, those with an hour in every way to count hours; four calendars; the parts of the day around noon and midnight; the names of 12 time zones in six forms; and 250 ranges or so, some of them within a second. What
 Node.js writes as a narrow space before `PM` is compared as a plain one, which Chromium writes.
 
 **Node.js has CLDR 48.2, and polyglot 49.0.0.** So the comparison is made with files of CLDR 48.2.3, which `make/` makes in the same way. Then what differs is the code and not the data.
@@ -31,7 +31,7 @@ Node.js writes as a narrow space before `PM` is compared as a plain one, which C
 | 746 | **Parts of a range.** The text is the same, but ICU's list of parts is one character off after a space that it puts between a currency's letters and the digits |
 | 44 | **The name of a currency beside a shortened number.** For -1234, ICU takes the Russian form of 1234, `1,2 тыс. доллара США`; for 1200, and always in polyglot, it is `долларов` |
 | 135 | **Dates in other calendars than the Gregorian with a time,** in 11 regions such as `zh-Hant-HK`. ICU takes the form of the date from another locale as soon as a time is with it |
-| 109 | **`fr-ML`:** ICU joins a date and a time as in `fr`, without the comma that CLDR has there |
+| 141 | **`fr-ML`:** ICU joins a date and a time as in `fr`, without the comma that CLDR has there |
 | 32 | **Two months in a Persian range,** of which ICU says that each belongs to both dates. The text is the same |
 | 16 | **A mistake in CLDR:** its Swedish pattern for ranges of years in other calendars has the day twice. Both write it so, and ICU counts one of them to the other date |
 | 3 | **A pattern each in `fr-BE` and `th`** that ICU has and CLDR's JSON has not |
