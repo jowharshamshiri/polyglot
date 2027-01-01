@@ -64,12 +64,12 @@ impl<'a> Locale<'a> {
         }
     }
 
-    /// The text of a key, given in parts.
+    /// The text of a key, given in parts. An empty text says that there is none, whatever the locales before this one have.
     pub(crate) fn get(&self, key: &[&str]) -> Option<&'a str> {
         let key = join(key);
         for &start in self.chain.as_slice() {
             if let Some(text) = self.table.get(&join(&[start, &key])) {
-                return Some(text);
+                return if text.is_empty() { None } else { Some(text) };
             }
         }
         None

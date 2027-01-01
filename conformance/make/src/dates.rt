@@ -1,0 +1,316 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The texts of dates, times and time zones.
+
+use crate::json::Json;
+use crate::{Texts, put, read, supplement};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The calendars, by CLDR's name and that of BCP 47. The first has names of its own, and the patterns of the others are those
+/// of `generic` but for what they have otherwise.
+const CALENDARS: [(&str, &str); 5] =
+    [("gregorian", "gregory"), ("generic", "generic"), ("persian", "persian"), ("buddhist", "buddhist"), ("roc", "roc")];
+
+const WIDTHS: [&str; 4] = ["full", "long", "medium", "short"];
+
+/// The letters of a pattern that are not quoted, each with how often it stands there.
+fn letters(pattern: &str) -> Vec<(char, usize)> {
+    let mut out: Vec<(char, usize)> = Vec::new();
+    let mut is_quoted = false;
+    let mut last = ' ';
+    for c in pattern.chars() {
+        if c == '\'' {
+            is_quoted = !is_quoted;
+        } else if !is_quoted && c.is_ascii_alphabetic() {
+            if c == last {
+                out.last_mut().unwrap().1 += 1;
+            } else {
+                out.push((c, 1));
+            }
+        }
+        last = if is_quoted { ' ' } else { c };
+    }
+    out
+}
+
+/// The fields of a pattern in the order of a skeleton: `yyMd` for `M/d/yy`.
+fn skeleton(pattern: &str) -> String {
+    let order = "GyYUrQqMLlwWEecdDFgabBhHkKmsSAzZOvVXx";
+    let mut fields = letters(pattern);
+    fields.sort_by_key(|field| order.find(field.0).unwrap_or_else(|| panic!("{pattern} has the letter {}", field.0)));
+    fields.iter().map(|&(c, count)| c.to_string().repeat(count)).collect()
+}
+
+/// Whether polyglot can write each field of a pattern.
+fn is_known(pattern: &str) -> bool {
+    letters(pattern).iter().all(|field| "GyMLEcdaBhHkKmsSzvO".contains(field.0))
+}
+
+/// A style's pattern, which some calendars give with the numbering system of a part of it.
+fn style_text(value: &Json) -> String {
+    match value {
+        Json::Map(_) => value.at("_value").text(),
+        _ => value.text(),
+    }
+}
+
+/// The patterns of one calendar, by their keys after its name.
+fn patterns(calendar: &Json) -> Texts {
+    let mut texts = Texts::new();
+    let mut known: BTreeMap<String, String> = BTreeMap::new();
+    // Each field alone.
+    for field in ["G", "y", "M", "E", "d", "H", "m", "s", "S", "v"] {
+        known.insert(field.to_string(), field.to_string());
+    }
+    let mut add = |skeleton: String, pattern: &str, is_first: bool| {
+        if is_known(pattern) && is_known(&skeleton) && (is_first || !known.contains_key(&skeleton)) {
+            known.insert(skeleton, pattern.to_string());
+        }
+    };
+    for width in WIDTHS {
+        let pattern = style_text(&calendar.at("dateFormats").at(width));
+        put(&mut texts, format!("style/{width}"), &pattern);
+        add(skeleton(&pattern), &pattern, false);
+    }
+    let formats = calendar.at("dateTimeFormats");
+    let available = formats.at("availableFormats");
+    for (name, pattern) in available.entries() {
+        if name.contains('-') {
+            continue;
+        }
+        let pattern = available.find(&format!("{name}-alt-ascii")).unwrap_or(pattern).text();
+        add(name.clone(), &pattern, true);
+    }
+    let names: Vec<&str> = known.keys().map(|name| name.as_str()).collect();
+    put(&mut texts, "skeletons".to_string(), &names.join(" "));
+    for (name, pattern) in &known {
+        put(&mut texts, format!("has/{name}"), pattern);
+    }
+    let joins = calendar.at("dateTimeFormats-atTime").at("standard");
+    for width in WIDTHS {
+        put(&mut texts, format!("join/{width}"), &joins.at(width).text());
+    }
+    for (name, pattern) in formats.at("appendItems").entries() {
+        if !name.contains("alt") {
+            put(&mut texts, format!("append/{name}"), &pattern.text());
+        }
+    }
+    let mut between: Vec<String> = Vec::new();
+    let intervals = formats.at("intervalFormats");
+    for (name, value) in intervals.entries() {
+        if name == "intervalFormatFallback" {
+            put(&mut texts, "between".to_string(), &value.text());
+        } else if name != "intervalFormatRanges" && !name.contains("alt") && is_known(name) {
+            let mut is_used = false;
+            for (field, pattern) in value.entries() {
+                if field.len() != 1 {
+                    continue;
+                }
+                let pattern = value.find(&format!("{field}-alt-ascii")).unwrap_or(pattern).text();
+                if is_known(&pattern) {
+                    put(&mut texts, format!("between/{name}/{field}"), &pattern);
+                    is_used = true;
+                }
+            }
+            if is_used {
+                between.push(name.clone());
+            }
+        }
+    }
+    put(&mut texts, "betweens".to_string(), &between.join(" "));
+    texts
+}
+
+/// The names of months or eras, by context and width.
+fn month_names(calendar: &Json) -> Texts {
+    let mut texts = Texts::new();
+    for (context, widths) in calendar.at("months").entries() {
+        for (width, names) in widths.entries() {
+            for (number, name) in names.entries() {
+                if let Json::Text(name) = name {
+                    put(&mut texts, format!("{context}/{width}/{number}"), name);
+                }
+            }
+        }
+    }
+    texts
+}
+
+pub fn resolved(data: &str, locale: &str, texts: &mut Texts) {
+    let mut generic = Texts::new();
+    let mut gregorian_months = Texts::new();
+    for (name, short) in CALENDARS {
+        let package = if name == "gregorian" || name == "generic" { "dates".to_string() } else { format!("cal-{name}") };
+        let calendar = read(data, &format!("cldr-{package}-full/main/{locale}/ca-{name}.json")).at("main").at(locale)
+            .at("dates").at("calendars").at(name);
+        let own = patterns(&calendar);
+        for (key, text) in &own {
+            if name == "gregorian" || name == "generic" || generic.get(key) != Some(text) {
+                put(texts, format!("date/{short}/{key}"), text);
+            }
+        }
+        if name == "generic" {
+            generic = own;
+            continue;
+        }
+        let months = month_names(&calendar);
+        for (key, text) in &months {
+            if gregorian_months.get(key) != Some(text) {
+                put(texts, format!("month/{short}/{key}"), text);
+            }
+        }
+        for (from, to) in [("eraNames", "wide"), ("eraAbbr", "abbreviated"), ("eraNarrow", "narrow")] {
+            for (number, era) in calendar.at("eras").at(from).entries() {
+                if !number.contains('-') {
+                    put(texts, format!("era/{short}/{to}/{number}"), &era.text());
+                }
+            }
+        }
+        if name != "gregorian" {
+            continue;
+        }
+        gregorian_months = months;
+        for width in WIDTHS {
+            let times = calendar.at("timeFormats");
+            let pattern = times.find(&format!("{width}-alt-ascii")).unwrap_or(&times.at(width)).text();
+            put(texts, format!("time/{width}"), &pattern);
+        }
+        for (context, widths) in calendar.at("days").entries() {
+            for (width, names) in widths.entries() {
+                for (number, name) in names.entries() {
+                    put(texts, format!("day/{context}/{width}/{number}"), &name.text());
+                }
+            }
+        }
+        for (width, names) in calendar.at("dayPeriods").at("format").entries() {
+            for (period, name) in names.entries() {
+                if !period.contains('-') {
+                    put(texts, format!("period/{width}/{period}"), &name.text());
+                }
+            }
+        }
+    }
+    zones(data, locale, texts);
+}
+
+fn zones(data: &str, locale: &str, texts: &mut Texts) {
+    let names = read(data, &format!("cldr-dates-full/main/{locale}/timeZoneNames.json")).at("main").at(locale).at("dates").at("timeZoneNames");
+    for (from, to) in [("gmtFormat", "offset"), ("hourFormat", "offset-hours"), ("regionFormat", "region")] {
+        put(texts, format!("zone/{to}"), &names.at(from).text());
+    }
+    if let Some(zero) = names.find("gmtZeroFormat") {
+        put(texts, "zone/offset-none".to_string(), &zero.text());
+    }
+    for (name, widths) in names.at("metazone").entries() {
+        for (width, kinds) in widths.entries() {
+            if let Json::Map(_) = kinds {
+                for (kind, text) in kinds.entries() {
+                    put(texts, format!("zone/{name}/{width}/{kind}"), &text.text());
+                }
+            }
+        }
+    }
+    let mut cities: Vec<(String, String)> = Vec::new();
+    walk(&names.at("zone"), "", &mut |zone, about| {
+        for width in ["long", "short"] {
+            if let Some(kinds) = about.find(width) {
+                for (kind, text) in kinds.entries() {
+                    cities.push((format!("zone/{zone}/{width}/{kind}"), text.text()));
+                }
+            }
+        }
+        if let Some(city) = about.find("exemplarCity") {
+            cities.push((format!("zone/{zone}/city"), city.text()));
+        }
+    });
+    for (key, text) in cities {
+        put(texts, key, &text);
+    }
+}
+
+/// Calls for each zone of a tree of names, as `America`, `Argentina`, `Salta`.
+fn walk(tree: &Json, start: &str, found: &mut dyn FnMut(&str, &Json)) {
+    for (name, below) in tree.entries() {
+        let whole = if start.is_empty() { name.clone() } else { format!("{start}/{name}") };
+        let Json::Map(entries) = below else { continue };
+        if entries.is_empty() || below.find("exemplarCity").is_some() || below.find("long").is_some() || below.find("short").is_some() {
+            found(&whole, below);
+        } else {
+            walk(below, &whole, found);
+        }
+    }
+}
+
+/// The days from 1 January 1970 to a date, by the Gregorian calendar.
+fn days(year: i64, month: i64, day: i64) -> i64 {
+    let (year, month) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
+    year * 365 + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400) + (153 * month + 2) / 5 + day - 719_469
+}
+
+/// `1992-03-28 22:00` in minutes from 1970.
+fn minutes(text: &str) -> i64 {
+    let number = |range: std::ops::Range<usize>| text[range].parse::<i64>().unwrap();
+    (days(number(0..4), number(5..7), number(8..10)) * 24 + number(11..13)) * 60 + number(14..16)
+}
+
+/// What all languages share: the metazones of each zone, its name in CLDR, hours and parts of the day.
+pub fn shared(data: &str, texts: &mut Texts) {
+    let info = supplement(data, "metaZones").at("metaZones").at("metazoneInfo").at("timezone");
+    let mut of_zone: BTreeMap<String, String> = BTreeMap::new();
+    zones_of(&info, "", &mut of_zone);
+    for (zone, uses) in &of_zone {
+        put(texts, format!("metazone/{zone}"), uses);
+    }
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    for (_, about) in read(data, "cldr-bcp47/bcp47/timezone.json").at("keyword").at("u").at("tz").entries() {
+        let Json::Map(_) = about else { continue };
+        let Some(alias) = about.find("_alias") else { continue };
+        let all = alias.text();
+        let mut all = all.split(' ');
+        let first = all.next().unwrap();
+        for name in all {
+            if names.insert(name.to_string()) {
+                put(texts, format!("zone-of/{name}"), first);
+            }
+        }
+    }
+    for (region, about) in supplement(data, "timeData").at("timeData").entries() {
+        put(texts, format!("hours/{region}"), &about.at("_preferred").text());
+    }
+    for (locale, periods) in supplement(data, "dayPeriods").at("dayPeriodRuleSet").entries() {
+        let mut out: Vec<String> = Vec::new();
+        for (period, rule) in periods.entries() {
+            match (rule.find("_at"), rule.find("_from"), rule.find("_before")) {
+                (Some(at), _, _) => out.push(format!("{period} {} {}", hour(&at.text()), hour(&at.text()))),
+                (_, Some(from), Some(before)) => out.push(format!("{period} {} {}", hour(&from.text()), hour(&before.text()))),
+                _ => panic!("the part {period} of the day in {locale}"),
+            }
+        }
+        put(texts, format!("periods/{locale}"), &out.join(";"));
+    }
+}
+
+fn hour(text: &str) -> u32 {
+    let (hour, minute) = text.split_once(':').unwrap();
+    assert!(minute == "00", "{text} is no whole hour");
+    hour.parse().unwrap()
+}
+
+/// `Moscow 11653320 24312180;Samara 24312180` for a zone that changed its metazone.
+fn zones_of(tree: &Json, start: &str, out: &mut BTreeMap<String, String>) {
+    for (name, below) in tree.entries() {
+        let whole = if start.is_empty() { name.clone() } else { format!("{start}/{name}") };
+        match below {
+            Json::List(uses) => {
+                let uses: Vec<String> = uses.iter().map(|entry| {
+                    let about = entry.at("usesMetazone");
+                    let time = |key: &str| about.find(key).map_or("-".to_string(), |time| minutes(&time.text()).to_string());
+                    format!("{} {} {}", about.at("_mzone").text(), time("_from"), time("_to"))
+                }).collect();
+                out.insert(whole, uses.join(";"));
+            }
+            _ => zones_of(below, &whole, out),
+        }
+    }
+}

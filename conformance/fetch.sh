@@ -41,7 +41,7 @@ fetch "$json" "cldr-$version-json-full.zip" \
 fetch "$common" "cldr-common-$short.zip" "https://www.unicode.org/Public/cldr/$short/cldr-common-$short.zip"
 
 languages=$(paste -sd '|' "$here/languages.txt")
-mapfile -t files < <(unzip -Z1 "cldr-$version-json-full.zip" | grep -E "^(cldr-core/.*|cldr-bcp47/bcp47/.*|cldr-(numbers|units|dates|misc)-full/main/($languages)(-[A-Za-z0-9]+)*/(numbers|currencies|units|dateFields|listPatterns))\\.json$")
+mapfile -t files < <(unzip -Z1 "cldr-$version-json-full.zip" | grep -E "^(cldr-core/.*|cldr-bcp47/bcp47/.*|cldr-(numbers|units|dates|misc|cal-persian|cal-buddhist|cal-roc)-full/main/($languages)(-[A-Za-z0-9]+)*/(numbers|currencies|units|dateFields|listPatterns|ca-[a-z]+|timeZoneNames))\\.json$")
 unzip -q -o "cldr-$version-json-full.zip" "${files[@]}"
 unzip -q -o -j "cldr-common-$short.zip" common/main/root.xml
 rm "cldr-$version-json-full.zip" "cldr-common-$short.zip"

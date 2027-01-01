@@ -10,6 +10,7 @@
 
 #![dialect(Rust)]
 
+mod dates;
 mod json;
 
 use json::Json;
@@ -241,6 +242,7 @@ fn resolved(data: &str, world: &World, locale: &str) -> Texts {
             }
         }
     }
+    dates::resolved(data, locale, &mut texts);
     put(&mut texts, "plural/cardinal".to_string(), &rules_text(&world.rules(&world.cardinal, locale).expect("cardinal rules")));
     put(&mut texts, "plural/ordinal".to_string(), &rules_text(&world.rules(&world.ordinal, locale).expect("ordinal rules")));
     let ranges = world.rules(&world.ranges, locale).map_or(String::new(), |ranges| ranges_text(&ranges));
@@ -272,13 +274,8 @@ fn language_file(data: &str, world: &World, locales: &[String]) -> Texts {
     let mut out = Texts::new();
     for (locale, texts) in &whole {
         let mut chain = vec![format!("{locale}|")];
-        // One that takes its texts from another language, as `hi-Latn` from `en-IN`, or lacks some that its parent has, has them
-        // all itself.
-        let in_file = |name: &str| {
-            world.parent(name).filter(|parent| {
-                whole.get(parent).map_or(false, |texts| shortened(texts).keys().all(|key| whole[name].contains_key(key)))
-            })
-        };
+        // One that takes its texts from another language, as `hi-Latn` from `en-IN`, has them all itself.
+        let in_file = |name: &str| world.parent(name).filter(|parent| whole.contains_key(parent));
         let mut parent = in_file(locale);
         let nearest = parent.clone();
         while let Some(name) = parent {
@@ -295,9 +292,9 @@ fn language_file(data: &str, world: &World, locales: &[String]) -> Texts {
         }
         for key in inherited.keys() {
             if !own.contains_key(key) {
-                // The parent has a form of its own for what is as `other` here.
-                let text = texts.get(key).unwrap_or_else(|| panic!("{locale} has no {key}, and its parent has"));
-                put_raw(&mut out, format!("{locale}|{key}"), text);
+                // The parent has a form of its own for what is as `other` here, or something that is not here at all: an empty text
+                // says that, as British English has no short name for a time in America.
+                put_raw(&mut out, format!("{locale}|{key}"), texts.get(key).map_or("", |text| text.as_str()));
             }
         }
     }
@@ -405,6 +402,7 @@ fn shared_file(data: &str, world: &World, languages: &[(String, Vec<String>)]) -
     }
     put(&mut texts, "digits".to_string(), &systems.join(" "));
     root_symbols(data, &mut texts);
+    dates::shared(data, &mut texts);
     let names = read(data, "cldr-numbers-full/main/en/currencies.json").at("main").at("en").at("numbers").at("currencies");
     let codes: Vec<String> = names.entries().iter().map(|(code, _)| code.clone()).collect();
     put(&mut texts, "currencies".to_string(), &codes.join(" "));
