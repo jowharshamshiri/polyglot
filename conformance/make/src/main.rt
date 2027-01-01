@@ -177,6 +177,7 @@ fn resolved(data: &str, world: &World, locale: &str) -> Texts {
             _ => panic!("{locale}: {key}"),
         }
     }
+    other_symbols(data, world, locale, &mut texts);
     for (code, names) in main("numbers", "currencies").at("numbers").at("currencies").entries() {
         for (name, text) in names.entries() {
             let text = text.text();
@@ -308,19 +309,120 @@ fn put_raw(texts: &mut Texts, key: String, text: &str) {
     assert!(texts.insert(key.clone(), text.to_string()).is_none(), "{key} twice");
 }
 
-/// The symbols that the root has for a numbering system of its own.
-fn root_symbols(data: &str, texts: &mut Texts) {
-    let root = std::fs::read_to_string(format!("{data}/root.xml")).expect("root.xml");
-    for part in root.split("<symbols numberSystem=\"").skip(1) {
-        let (system, rest) = part.split_once("\">").unwrap();
+const SYMBOLS: [&str; 9] =
+    ["decimal", "group", "percentSign", "plusSign", "minusSign", "approximatelySign", "exponential", "infinity", "nan"];
+
+/// Whether CLDR's JSON would have a text of its XML: it leaves out drafts that nobody has confirmed. Three arrows say that the text
+/// is the parent's.
+fn is_settled(about: &str, text: &str) -> bool {
+    text != "↑↑↑" && !about.contains("draft=\"unconfirmed\"") && !about.contains("draft=\"provisional\"")
+}
+
+/// The signs for each numbering system that a file of CLDR's XML has itself: the system, the name of the sign and its text.
+fn xml_symbols(path: &str) -> Vec<(String, &'static str, String)> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|_| panic!("{path} cannot be read"));
+    let mut out = Vec::new();
+    for part in text.split("<symbols numberSystem=\"").skip(1) {
+        let (system, rest) = part.split_once('"').unwrap();
+        // `<symbols numberSystem="beng"/>` or an alias: as for ordinary digits.
+        let Some(rest) = rest.strip_prefix(">") else { continue };
         let (body, _) = rest.split_once("</symbols>").unwrap();
         if system == "latn" || body.contains("<alias") {
             continue;
         }
-        for name in ["decimal", "group", "percentSign", "plusSign", "minusSign", "approximatelySign", "exponential", "infinity", "nan"] {
-            let (_, rest) = body.split_once(&format!("<{name}>")).unwrap_or_else(|| panic!("root.xml: {system} has no {name}"));
-            put(texts, format!("symbol/{system}/{name}"), rest.split_once("</").unwrap().0);
+        for name in SYMBOLS {
+            for part in body.split(&format!("<{name}")).skip(1) {
+                let (about, rest) = part.split_once('>').unwrap();
+                let text = rest.split_once("</").unwrap().0;
+                if !about.contains("alt=") && is_settled(about, text) {
+                    out.push((system.to_string(), name, text.to_string()));
+                    break;
+                }
+            }
         }
+    }
+    out
+}
+
+/// The patterns of percentages and sums of money for each numbering system that a file of CLDR's XML has itself, as
+/// `xml_symbols`. Where it has a plain pattern for sums, that is also the one for what it does not have otherwise.
+fn xml_patterns(path: &str) -> Vec<(String, &'static str, String)> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|_| panic!("{path} cannot be read"));
+    let mut out = Vec::new();
+    for (element, names) in [("percentFormats", [("percent", "")].as_slice()),
+        ("currencyFormats", [("currency", "standard"), ("accounting", "accounting")].as_slice())] {
+        for part in text.split(&format!("<{element} numberSystem=\"")).skip(1) {
+            let (system, rest) = part.split_once('"').unwrap();
+            let Some(rest) = rest.strip_prefix(">") else { continue };
+            let (body, _) = rest.split_once(&format!("</{element}>")).unwrap();
+            if system == "latn" {
+                continue;
+            }
+            let mut plain: Option<String> = None;
+            for &(name, kind) in names {
+                let body = match kind {
+                    "" => body,
+                    _ => body.split_once(&format!("<currencyFormat type=\"{kind}\">")).map_or("", |found| found.1.split("</currencyFormat>").next().unwrap()),
+                };
+                let (own, letters) = xml_pattern(body);
+                let own = own.or(plain.clone());
+                if let Some(own) = &own {
+                    out.push((system.to_string(), name, own.clone()));
+                    if !kind.is_empty() {
+                        let name = if name == "currency" { "currency-letters" } else { "accounting-letters" };
+                        out.push((system.to_string(), name, letters.unwrap_or(own.clone())));
+                    }
+                }
+                plain = own;
+            }
+        }
+    }
+    out
+}
+
+/// The first pattern of an element, and the one for a currency of letters beside the digits.
+fn xml_pattern(body: &str) -> (Option<String>, Option<String>) {
+    let (mut own, mut letters) = (None, None);
+    for part in body.split("<pattern").skip(1) {
+        let (about, rest) = part.split_once('>').unwrap();
+        let text = rest.split_once("</").unwrap().0;
+        if !is_settled(about, text) {
+            continue;
+        }
+        if about.contains("alt=\"alphaNextToNumber\"") {
+            letters = Some(text.to_string());
+        } else if !about.contains("alt=") && own.is_none() {
+            own = Some(text.to_string());
+        }
+    }
+    (own, letters)
+}
+
+/// The signs and patterns that the root has for a numbering system of its own.
+fn root_symbols(data: &str, texts: &mut Texts) {
+    let path = format!("{data}/common/main/root.xml");
+    for (system, name, text) in xml_symbols(&path) {
+        put(texts, format!("symbol/{system}/{name}"), &text);
+    }
+    for (system, name, text) in xml_patterns(&path) {
+        put(texts, format!("pattern/{system}/{name}"), &text);
+    }
+}
+
+/// The signs and patterns of a locale, or of those before it, for numbering systems that are not its own, which the JSON does not have.
+fn other_symbols(data: &str, world: &World, locale: &str, texts: &mut Texts) {
+    let mut next = Some(locale.to_string());
+    while let Some(name) = next {
+        let path = format!("{data}/common/main/{}.xml", name.replace('-', "_"));
+        for (start, found) in [("symbol", xml_symbols(&path)), ("pattern", xml_patterns(&path))] {
+            for (system, name, text) in found {
+                let key = format!("{start}/{system}/{name}");
+                if !texts.contains_key(&key) {
+                    put(texts, key, &text);
+                }
+            }
+        }
+        next = world.parent(&name);
     }
 }
 

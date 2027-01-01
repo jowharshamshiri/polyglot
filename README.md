@@ -99,7 +99,8 @@ ECMA-402's `Intl.NumberFormat`.
 numbers, `Precision::compact()`.
 
 **Dates.** `DateFormat` writes the fields of a `Shown`, which are in their calendar already: polyglot converts no dates and knows no time zones. The can `almanac` has the
-calendars, and the can `sundial` the zones. `of_styles` writes a whole date or time as the language does; `of_fields` writes what you choose, in the language's own order and with its signs. `Calendar` is
+Gregorian and the Persian calendar, and the can `sundial` the zones. The years of the Buddhist calendar are the Gregorian's and 543, and those of Taiwan's the Gregorian's less 1911: you count them yourself, and the
+months and days are the same. `of_styles` writes a whole date or time as the language does; `of_fields` writes what you choose, in the language's own order and with its signs. `Calendar` is
 `Gregorian`, `Buddhist`, `Persian` or `Roc`.
 
 **Names of time zones** are by the time that clocks show, `Central European Summer Time`, by the place, `Germany Time`, or the offset, `GMT+1`, where a language has no such name.

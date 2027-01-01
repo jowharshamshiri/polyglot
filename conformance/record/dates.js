@@ -52,7 +52,7 @@ const line = (tag, calendar, hours, name, options, moments) => {
   for (const [moment, zone] of moments) {
     const key = `${calendar} ${moment} ${zone}`;
     if (!inputs.has(key)) inputs.set(key, input(calendar, moment, zone));
-    format[zone] ??= new Intl.DateTimeFormat(`${tag}-u-ca-${calendar}`, { timeZone: zone, ...(hours && { hourCycle: hours }), ...options });
+    format[zone] ??= new Intl.DateTimeFormat(tag.includes("-u-") ? `${tag}-ca-${calendar}` : `${tag}-u-ca-${calendar}`, { timeZone: zone, ...(hours && { hourCycle: hours }), ...options });
     const text = format[zone].formatToParts(moment).map(p => `${p.type}=${spaced(p.value)}`).join("\x1f");
     out.push(["date", tag, `${calendar} ${hours || "-"} ${name}`, inputs.get(key), text].join("\t"));
   }
@@ -107,6 +107,11 @@ for (const tag of tags) {
       { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }, { year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" },
       { hour: "numeric", minute: "2-digit", timeZoneName: "short" },
     ]) for (const hours of options.hour ? ["", "h12", "h23", "h11", "h24"] : [""]) fields(tag, calendar, hours, options, two);
+    // In two numbering systems beside the locale's own, of which one has signs in the root and the other has none anywhere.
+    for (const system of ["latn", "arabext", "beng"]) {
+      for (const options of [{ second: "numeric", fractionalSecondDigits: 2 }, { hour: "numeric", minute: "numeric", second: "numeric", fractionalSecondDigits: 3 },
+        { year: "numeric", month: "long", day: "numeric" }, { hour: "numeric", timeZoneName: "longOffset" }]) fields(`${tag}-u-nu-${system}`, calendar, "", options, two);
+    }
     for (const dayPeriod of ["short", "long", "narrow"]) fields(tag, calendar, "h12", { hour: "numeric", dayPeriod }, MOMENTS);
     for (const timeZoneName of ["short", "long", "shortOffset", "longOffset", "shortGeneric", "longGeneric"]) {
       fields(tag, calendar, "", { timeZoneName, year: "numeric", month: "numeric", day: "numeric" }, MOMENTS.concat(MORE_ZONES.map(zone => [at(2026, 6, 31, 12), zone])));

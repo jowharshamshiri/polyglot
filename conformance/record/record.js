@@ -79,6 +79,17 @@ for (const tag of tags) {
   number(tag, "percent sign=always", { style: "percent", signDisplay: "always" }, ["0.5"]);
   for (const display of ["short", "long"]) number(tag, `plain compact=${display}`, { notation: "compact", compactDisplay: display }, VALUES.concat(LARGE));
   for (const notation of ["scientific", "engineering"]) number(tag, `plain ${notation}`, { notation }, ["0", "-12345", "0.00012", "1e21"]);
+  // In numbering systems that are not the locale's own, of which some have signs of their own and others have not.
+  for (const system of ["latn", "arab", "arabext", "beng"]) {
+    const other = `${tag}-u-nu-${system}`;
+    number(other, "plain", {}, ["1234567.891", "-5", "NaN"]);
+    number(other, "percent sign=always", { style: "percent", signDisplay: "always" }, ["0.5"]);
+    number(other, "plain scientific", { notation: "scientific" }, ["12345"]);
+    for (const display of ["symbol", "code"]) {
+      number(other, `currency=EUR display=${display}`, { style: "currency", currency: "EUR", currencyDisplay: display }, ["-1234.5"]);
+    }
+    number(other, "currency=EUR display=symbol accounting", { style: "currency", currency: "EUR", currencySign: "accounting" }, ["-1234.5"]);
+  }
   for (const code of CODES) {
     for (const display of ["symbol", "narrowSymbol", "code", "name"]) {
       const options = { style: "currency", currency: code, currencyDisplay: display };

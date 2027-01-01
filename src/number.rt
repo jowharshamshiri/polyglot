@@ -485,18 +485,14 @@ impl<'a> NumberFormat<'a> {
         }
     }
 
-    /// A sign as the numbering system has it, or else as the locale has it for ordinary digits.
     fn symbol(&self, name: &str) -> &'a str {
-        let key = join(&["symbol/", &self.system, "/", name]);
-        match self.locale.get(&[&key]).or(self.shared.text(&key)) {
-            Some(text) => text,
-            None => self.locale.get(&["symbol/latn/", name]).unwrap_or(""),
-        }
+        symbol(&self.locale, self.shared, &self.system, name)
     }
 
     /// The pattern of a kind of number.
     fn pattern(&self, name: &str) -> Option<&'a str> {
-        self.locale.get(&["pattern/", &self.system, "/", name]).or(self.locale.get(&["pattern/latn/", name]))
+        let key = join(&["pattern/", &self.system, "/", name]);
+        self.locale.get(&[&key]).or(self.shared.text(&key)).or(self.locale.get(&["pattern/latn/", name]))
     }
 
     /// The symbol or code of the currency.
@@ -751,6 +747,15 @@ impl<'a> NumberFormat<'a> {
         let one = one.replace("{0}", "");
         let both = self.locale.get(&["unit/", width.key(), "/per"]).unwrap_or("{0}/{1}");
         both.replace("{1}", one.trim()).replace("{0}", counted)
+    }
+}
+
+/// A sign as the locale has it for a numbering system, or as all languages do, or else as the locale has it for ordinary digits.
+pub(crate) fn symbol<'a>(locale: &Locale<'a>, shared: &'a Shared, system: &str, name: &str) -> &'a str {
+    let key = join(&["symbol/", system, "/", name]);
+    match locale.get(&[&key]).or(shared.text(&key)) {
+        Some(text) => text,
+        None => locale.get(&["symbol/latn/", name]).unwrap_or(""),
     }
 }
 

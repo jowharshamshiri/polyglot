@@ -5,7 +5,7 @@
 
 use crate::between::{Between, between, sides};
 use crate::language::Locale;
-use crate::number::Width;
+use crate::number::{Width, symbol};
 use crate::part::{Part, PartKind, Source, push, text_of};
 use crate::shared::{Shared, join};
 use crate::skeleton::{Field, Letter, Patterns, Piece, Skeleton, meaning, pieces};
@@ -219,6 +219,7 @@ pub struct DateFormat<'a> {
     locale: Locale<'a>,
     shared: &'a Shared,
     calendar: Calendar,
+    system: String,
     digits: Vec<String>,
     pattern: Vec<Piece>,
 }
@@ -263,8 +264,8 @@ impl<'a> DateFormat<'a> {
     }
 
     fn new(locale: &Locale<'a>, shared: &'a Shared, calendar: Calendar, pattern: Vec<Piece>) -> DateFormat<'a> {
-        let digits = crate::number::digits_in(shared.digits("latn").unwrap_or("0123456789"));
-        let format = DateFormat { locale: locale.clone(), shared, calendar, digits, pattern };
+        let digits = crate::number::digits_in("0123456789");
+        let format = DateFormat { locale: locale.clone(), shared, calendar, system: String::from("latn"), digits, pattern };
         format.numbering_system(locale.numbering_system())
     }
 
@@ -272,6 +273,7 @@ impl<'a> DateFormat<'a> {
     pub fn numbering_system(mut self, system: &str) -> DateFormat<'a> {
         if let Some(digits) = self.shared.digits(system) {
             self.digits = crate::number::digits_in(digits);
+            self.system = String::from(system);
         }
         self
     }
@@ -376,8 +378,7 @@ impl<'a> DateFormat<'a> {
                 }
                 Piece::Field(letter) => {
                     if letter.letter == 'S' && is_after_second {
-                        let sign = self.locale.get(&["symbol/", self.locale.numbering_system(), "/decimal"]).unwrap_or(".");
-                        push(out, PartKind::Literal, sign, source);
+                        push(out, PartKind::Literal, symbol(&self.locale, self.shared, &self.system, "decimal"), source);
                     }
                     is_after_second = letter.letter == 's';
                     if let Some((kind, text)) = self.field(*letter, shown, has_minutes) {

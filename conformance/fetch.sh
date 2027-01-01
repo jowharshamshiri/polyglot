@@ -43,6 +43,8 @@ fetch "$common" "cldr-common-$short.zip" "https://www.unicode.org/Public/cldr/$s
 languages=$(paste -sd '|' "$here/languages.txt")
 mapfile -t files < <(unzip -Z1 "cldr-$version-json-full.zip" | grep -E "^(cldr-core/.*|cldr-bcp47/bcp47/.*|cldr-(numbers|units|dates|misc|cal-persian|cal-buddhist|cal-roc|localenames)-full/main/($languages)(-[A-Za-z0-9]+)*/(numbers|currencies|units|dateFields|listPatterns|ca-[a-z]+|timeZoneNames|territories))\\.json$")
 unzip -q -o "cldr-$version-json-full.zip" "${files[@]}"
-unzip -q -o -j "cldr-common-$short.zip" common/main/root.xml
+# The JSON has the signs of a language's own numbering systems alone, and the XML those of others too.
+mapfile -t files < <(unzip -Z1 "cldr-common-$short.zip" | grep -E "^common/main/(root|($languages)(_[A-Za-z0-9]+)*)\\.xml$")
+unzip -q -o "cldr-common-$short.zip" "${files[@]}"
 rm "cldr-$version-json-full.zip" "cldr-common-$short.zip"
 echo "$stamp" > complete

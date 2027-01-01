@@ -20,7 +20,8 @@ alias/script/Qaai=Zinh
 alias/variant/polytoni=polyton
 currencies=EUR USD
 currency/JPY=0
-digits=arabext latn
+digits=arabext beng latn
+digits/beng=০১২৩৪৫৬৭৮৯
 digits/arabext=۰۱۲۳۴۵۶۷۸۹
 digits/latn=0123456789
 hours/001=H
@@ -39,6 +40,7 @@ likely/und-Arab=ar-Arab-EG
 likely/zh=zh-Hans-CN
 likely/zh-Hant=zh-Hant-TW
 likely/zh-TW=zh-Hant-TW
+symbol/arabext/decimal=٫
 symbol/arabext/group=٬
 symbol/arabext/minusSign=\u{200e}-\u{200e}
 tag/en=en en
@@ -193,6 +195,9 @@ fa|=fa|
 fa|numbering=arabext
 fa|pattern/arabext/decimal=#,##,##0.###
 fa|symbol/arabext/decimal=٫
+fa|date/gregory/has/s=s
+fa|date/gregory/skeletons=s
+fa|symbol/latn/decimal=,
 fa|symbol/latn/plusSign=\u{200e}+
 he|=he|
 he|list/and/long/two={0} ו{1}";
@@ -405,7 +410,7 @@ fn the_nearest_language_is_found() {
     assert!(name("fr").is_none());
     let found = shared.find(&tag("en-US")).unwrap();
     assert!(found.tag == "en-US" && found.file == "en" && found.locale == "en");
-    assert!(shared.tags().len() == 3 && shared.currencies().len() == 2 && shared.numbering_systems().len() == 2);
+    assert!(shared.tags().len() == 3 && shared.currencies().len() == 2 && shared.numbering_systems().len() == 3);
     assert!(shared.version() == "49.0.0" && shared.digits("thai").is_none());
     assert!(shared.currency_digits("jpy") == 0 && shared.currency_digits("USD") == 2);
 }
@@ -659,6 +664,20 @@ fn fields_are_written_by_the_nearest_pattern() {
     assert!(of(Fields { hour: Some(Form::Numeric), minute: Some(Form::Numeric), second: Some(Form::Numeric), fraction: 2, ..Fields::none() }) == "10:04:09.12 PM");
     // A field that no pattern has with the others is added to them.
     assert!(of(Fields { weekday: Some(Form::Short), month: Some(Form::Long), ..Fields::none() }) == "Tue (month: January)");
+}
+
+#[test]
+#[partial]
+fn the_decimal_sign_is_that_of_the_numbering_system() {
+    let (shared, language) = (shared(), language());
+    let fields = Fields { second: Some(Form::Numeric), fraction: 2, ..Fields::none() };
+    let of = |name: &str, system: &str| {
+        let format = DateFormat::of_fields(&language.locale(name).unwrap(), &shared, Calendar::Gregorian, HourCycle::H23, fields);
+        format.numbering_system(system).format(&evening())
+    };
+    assert!(of("en", "latn") == "9.12" && of("fa", "arabext") == "۹٫۱۲" && of("fa", "latn") == "9,12");
+    // The locale has no signs for this system: those of the root, and for one that has none there either the locale's own.
+    assert!(of("en", "arabext") == "۹٫۱۲" && of("en", "beng") == "৯.১২");
 }
 
 #[test]

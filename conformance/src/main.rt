@@ -139,9 +139,16 @@ fn joined(parts: &[Part]) -> String {
     out.join("\u{1f}")
 }
 
-fn answer(shared: &Shared, locale: &Locale<'_>, kind: &str, options: &str, input: &str) -> String {
+fn answer(shared: &Shared, locale: &Locale<'_>, system: Option<&str>, kind: &str, options: &str, input: &str) -> String {
     match kind {
-        "number" => joined(&format(locale, shared, options).format_to_parts(&number(input))),
+        "number" => {
+            let format = format(locale, shared, options);
+            let format = match system {
+                Some(system) => format.numbering_system(system),
+                None => format,
+            };
+            joined(&format.format_to_parts(&number(input)))
+        }
         "digits" => joined(&format(locale, shared, options).grouping(Grouping::Never).format_to_parts(&number(input))),
         "range" => {
             let (start, end) = input.split_once(' ').unwrap();
@@ -179,7 +186,7 @@ fn answer(shared: &Shared, locale: &Locale<'_>, kind: &str, options: &str, input
             let format = RelativeFormat::new(locale, NumberFormat::new(locale, shared), width(fields[0]), fields[1] == "auto");
             joined(&format.format_to_parts(&number(input), unit))
         }
-        "date" | "dates" => date(shared, locale, options, input),
+        "date" | "dates" => date(shared, locale, system, options, input),
         _ => panic!("{kind} is no kind of case"),
     }
 }
@@ -195,7 +202,7 @@ fn style(name: &str) -> DateStyle {
 }
 
 /// A date with the options `CALENDAR HOURS NAME=VALUE...`, as record/dates.js writes them.
-fn date(shared: &Shared, locale: &Locale<'_>, options: &str, input: &str) -> String {
+fn date(shared: &Shared, locale: &Locale<'_>, system: Option<&str>, options: &str, input: &str) -> String {
     let parts: Vec<&str> = input.split(' ').collect();
     let shown = |first: usize| {
         let at = |index: usize| parts[first + index].parse::<i64>().unwrap();
@@ -272,6 +279,10 @@ fn date(shared: &Shared, locale: &Locale<'_>, options: &str, input: &str) -> Str
         (None, None) => DateFormat::of_fields(locale, shared, calendar, hours, fields),
         (date, time) => DateFormat::of_styles(locale, shared, calendar, hours, date, time),
     };
+    let format = match system {
+        Some(system) => format.numbering_system(system),
+        None => format,
+    };
     if parts.len() > 14 { joined(&format.format_range_to_parts(&shown(0), &shown(14))) } else { joined(&format.format_to_parts(&shown(0))) }
 }
 
@@ -313,6 +324,7 @@ fn why(kind: &str, tag: &str, options: &str, input: &str, expected: &str, answer
     }
     if kind == "date" || kind == "dates" {
         let is_other_calendar = !options.starts_with("gregory");
+        let tag = tag.split("-u-").next().unwrap();
         return match tag {
             "fr-ML" if expected.replace(", ", " ") == answer.replace(", ", " ") => {
                 Some("ICU joins a date and a time in fr-ML as in fr, and CLDR has a comma there")
@@ -331,7 +343,8 @@ fn why(kind: &str, tag: &str, options: &str, input: &str, expected: &str, answer
             _ => None,
         };
     }
-    if kind == "plurals" && tag == "pt-PT" {
+    let tag = &tag.split("-u-").next().unwrap();
+    if kind == "plurals" && *tag == "pt-PT" {
         return Some("ICU has no ranges for European Portuguese");
     }
     if plain(expected) == plain(answer) {
@@ -340,7 +353,7 @@ fn why(kind: &str, tag: &str, options: &str, input: &str, expected: &str, answer
     if options.contains("display=name") && options.contains("compact") && input == "-1234" {
         return Some("ICU takes the form of the currency's name from the number before it is rounded");
     }
-    if options.starts_with("currency=") && WITH_SIGNS.contains(&tag) {
+    if options.starts_with("currency=") && WITH_SIGNS.contains(tag) {
         if options.contains("display=name") && currencies(expected) > currencies(answer) {
             return Some("ICU writes the currency twice");
         }
@@ -386,9 +399,10 @@ fn main() {
         let answer = if *kind == "tag" {
             of_tag(&shared, tag)
         } else {
-            let found = shared.find(&Tag::parse(tag).unwrap()).unwrap();
+            let tag = Tag::parse(tag).unwrap();
+            let found = shared.find(&tag).unwrap();
             let locale = languages[&found.file].locale(&found.locale).expect("a locale of the file");
-            answer(&shared, &locale, kind, options, input)
+            answer(&shared, &locale, tag.keyword("nu"), kind, options, input)
         };
         count += 1;
         if answer == **expected {

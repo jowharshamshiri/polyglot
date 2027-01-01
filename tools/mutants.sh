@@ -133,7 +133,7 @@ mutant integer-digits numbers_are_rounded_as_asked number.rt '.max(self.precisio
 mutant group-least digits_are_grouped_by_the_language number.rt 'count >= first.saturating_add(least)' 'count > first'
 mutant group-others digits_are_grouped_by_the_language pattern.rt 'if commas > 1 { sizes.1 } else { count }' 'count'
 mutant group-two digits_are_grouped_by_the_language number.rt 'Grouping::MinTwo => least.max(2),' 'Grouping::MinTwo => least,'
-mutant root-symbols digits_are_grouped_by_the_language number.rt 'match self.locale.get(&[&key]).or(self.shared.text(&key)) {' 'match self.locale.get(&[&key]) {'
+mutant root-symbols digits_are_grouped_by_the_language number.rt 'match locale.get(&[&key]).or(shared.text(&key)) {' 'match locale.get(&[&key]) {'
 mutant system-unknown a_numbering_system_can_be_asked_for number.rt '            self.system = String::from(system);
         }' '        }
         self.system = String::from(system);'
@@ -190,6 +190,9 @@ mutant keeps-minutes fields_are_written_by_the_nearest_pattern skeleton.rt '    
 mutant asked-width fields_are_written_by_the_nearest_pattern skeleton.rt 'count: if keeps { own.count } else { count }' 'count: own.count'
 mutant fraction fields_are_written_by_the_nearest_pattern date.rt '                    2 => value / 10,' '                    2 => value,'
 mutant missing-word fields_are_written_by_the_nearest_pattern skeleton.rt 'third.push(Piece::Text(String::from(word)));' ''
+mutant date-system the_decimal_sign_is_that_of_the_numbering_system date.rt '            self.system = String::from(system);' ''
+mutant sign-of-root the_decimal_sign_is_that_of_the_numbering_system number.rt 'match locale.get(&[&key]).or(shared.text(&key)) {' 'match locale.get(&[&key]) {'
+mutant sign-of-latin the_decimal_sign_is_that_of_the_numbering_system number.rt 'None => locale.get(&["symbol/latn/", name]).unwrap_or(""),' 'None => "",'
 mutant join-long a_date_and_a_time_are_joined_by_the_width_of_the_month skeleton.rt '{ "full" } else { "long" }' '{ "full" } else { "medium" }'
 mutant join-medium a_date_and_a_time_are_joined_by_the_width_of_the_month skeleton.rt 'Some(month) if month.count == 3 => "medium",' 'Some(month) if month.count == 3 => "long",'
 mutant hour-letter hours_are_counted_as_asked skeleton.rt '            Field::Month | Field::Weekday | Field::Year => own.letter,' '            Field::Month | Field::Weekday | Field::Year | Field::Hour => own.letter,'
