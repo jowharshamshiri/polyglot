@@ -10,7 +10,7 @@
 use polyglot::{
     Calendar, DateFormat, DateStyle, Fields, Form, HourCycle, Shown, ZoneForm, hour_cycle,
     CurrencyDisplay, DataError, Decimal, Found, Grouping, Language, ListFormat, ListKind, Locale, MAX_DIGITS, MAX_EXPONENT, Notation,
-    NumberFormat, Part, PartKind, Plural, PluralKind, Precision, Priority, RelativeFormat, RoundingMode, Shared, SignDisplay, Style, Table,
+    Names, NumberFormat, Part, PartKind, Plural, PluralKind, Precision, Priority, RelativeFormat, RoundingMode, Shared, SignDisplay, Style, Table,
     Tag, TagError, TimeUnit, UNITS, Width, text_of, write,
 };
 
@@ -122,6 +122,19 @@ pub fn dates(locale: &Locale<'_>, shared: &Shared, start: &Shown<'_>, end: &Show
 }
 
 // README.md's examples, as they stand there.
+
+/// What a locale of a file of names calls a tag and its parts.
+pub fn names(locale: &Locale<'_>, tag: &Tag) -> (Option<String>, usize) {
+    let names = Names::new(locale, Width::Short);
+    let mut bytes = names.calendar("gregory").map_or(0, |name| name.len());
+    if let Some(region) = tag.region() {
+        bytes = bytes.saturating_add(names.region(region).map_or(0, |name| name.len()));
+    }
+    if let Some(script) = tag.script() {
+        bytes = bytes.saturating_add(names.script(script).map_or(0, |name| name.len()));
+    }
+    (names.language(tag, true), bytes)
+}
 
 /// A day, as `January 1, 2027` in English and `۱۱ دی ۱۴۰۵` in Persian by its own calendar.
 pub fn day(shared: &Shared, language: &Language, name: &str, calendar: Calendar, shown: &Shown<'_>) -> Option<String> {

@@ -37,7 +37,8 @@ conformance/run.sh --files      # downloads CLDR, and writes conformance/data/fi
 
 `conformance/languages.txt` lists the languages: Arabic, Chinese, Czech, Danish, Dutch, English, French, German, Hebrew, Hindi, Indonesian, Italian,
 Japanese, Korean, Persian, Polish, Portuguese, Russian, Spanish, Swedish, Thai, Turkish, Ukrainian and Vietnamese. For another of CLDR's languages, add a
-line and run it again. The files take 56 to 159 KB a language and 211 KB for `shared`: 2.4 MB for all. They are under the Unicode licence, so give `NOTICE` with them.
+line and run it again. The files take 56 to 159 KB a language and 211 KB for `shared`: 2.4 MB for all. What a language calls
+the languages, regions, scripts and calendars of the world is in a file of its own, `names/de`, of 21 to 61 KB, 0.7 MB for all: only `Names` reads it. They are under the Unicode licence, so give `NOTICE` with them.
 
 To go from what a user asks for to a language:
 
@@ -81,6 +82,11 @@ DateFormat::of_pattern(&Locale, &Shared, Calendar, pattern: &str) -> DateFormat 
     .format_range(&Shown, &Shown) -> String                        // and format_range_to_parts
 hour_cycle(&Shared, language: &str, region: &str) -> HourCycle     // how people there count hours
 
+// Names
+Names::new(&Locale, Width)                                         // of a locale of the file `names/LANGUAGE`
+    .region("DE") .script("Latn") .calendar("gregory") -> Option<&str>
+    .language(&Tag, has_dialects: bool) -> Option<String>
+
 // Lists and times from now
 ListFormat::new(&Locale, ListKind, Width)                          // format(&[&str]), format_to_parts
 RelativeFormat::new(&Locale, NumberFormat, Width, has_words: bool) // format(&Decimal, TimeUnit), format_to_parts
@@ -108,6 +114,9 @@ which takes up to 50 times as long as writing a date: a program that cannot keep
 **Names of time zones** are by the time that clocks show, `Central European Summer Time`, by the place, `Germany Time`, or the offset, `GMT+1`, where a language has no such name.
 
 **Ranges of dates** say once what both have: `Jan 5 – 9, 2027`.
+
+**Names.** `Names::language` names a tag with its script, region and variants. With `has_dialects`, `de-AT` is `Austrian German`, and otherwise `German (Austria)`. A code without a name gives None, and so does a tag of
+which a part has none; what to show then is yours. The short names are `UK` and `US English`. Read `names/de` with `Language::read`, and take its locale by the same name as in `de`.
 
 **Parts.** Each function that gives a text has one that gives its parts, so that a program can show the sign, the digits or the currency in its own way. Spaces and marks of
 direction are literals. In a range, a part says which of the two numbers it is of.
@@ -146,7 +155,7 @@ not trust where a file comes from, check it by a hash first.
 - **Nothing beside their results:** the functions allocate, and read and write no file, clock or device (`specs/Allows.antt`).
 
 **Only tested:** that the answers are CLDR's. The repository's `conformance/` compares polyglot with ICU, the library that most browsers use, as Node.js has it: 649,516 numbers, plurals, lists and
-times from now and 301,644 dates and ranges of dates in 294 locales, and the canonical, longest and shortest form of 12,982 tags. 6,819 answers differ, each for a reason that `conformance/README.md` names. That comparison was made
+times from now and 301,644 dates and ranges of dates in 294 locales, the canonical, longest and shortest form of 12,982 tags, and 864,106 names of languages, regions, scripts and calendars. 7,457 answers differ, each for a reason that `conformance/README.md` names. That comparison was made
 with the texts of CLDR 48.2.3, since no ICU with 49 was there. CLDR 49's own are checked by the program that makes the files: it stops at what it does not expect, and reads each text back.
 
 Rattle is experimental research software: a proof is checked by that toolchain, under the assumptions that the toolchain's proof report
@@ -164,7 +173,7 @@ states. A program built with proofs off has only the tests.
 
 - Convert between calendars, or find the offset of a time zone. Nor has it the calendars that are not named above.
 - Sorting, and upper and lower case by language.
-- Names of languages and regions.
+- Names of time zones' cities by themselves, of currencies without a sum, and of parts of a language's name for a menu.
 - Reading numbers as a language writes them.
 - Numbers in words, and numbering systems without ten digits, such as Roman numerals.
 - Grammatical case and gender in measures.

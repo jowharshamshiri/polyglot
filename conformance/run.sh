@@ -31,6 +31,7 @@ split --number=l/4 "$work/locales" "$work/part."
 for part in "$work"/part.??; do
   node record/record.js "$part" > "$part.recorded" &
   node record/dates.js "$part" > "$part.dates.recorded" &
+  node record/names.js "$data/cldr-48.2.3" "$part" > "$part.names.recorded" &
 done
 wait
 failed=0

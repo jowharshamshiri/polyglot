@@ -10,7 +10,7 @@
 #![dialect(Rust)]
 
 use polyglot::{
-    Calendar, CurrencyDisplay, DateFormat, DateStyle, Decimal, Fields, Form, HourCycle, Shown, ZoneForm, ZoneShown, hour_cycle, Grouping, Language, ListFormat, ListKind, Locale, Notation, NumberFormat, Part, PluralKind, Precision, Priority,
+    Calendar, CurrencyDisplay, DateFormat, DateStyle, Decimal, Fields, Form, HourCycle, Shown, ZoneForm, ZoneShown, hour_cycle, Grouping, Language, ListFormat, ListKind, Locale, Names, Notation, NumberFormat, Part, PluralKind, Precision, Priority,
     RelativeFormat, RoundingMode, Shared, SignDisplay, Source, Style, Tag, TimeUnit, Width,
 };
 use std::collections::{BTreeMap, HashMap};
@@ -338,6 +338,9 @@ fn why(kind: &str, tag: &str, options: &str, input: &str, expected: &str, answer
             _ => None,
         };
     }
+    if kind == "name" {
+        return if input == "tw" { Some("ICU takes Twi for Akan, and CLDR has a name for it") } else { None };
+    }
     if kind == "date" || kind == "dates" {
         let is_other_calendar = !options.starts_with("gregory");
         let tag = tag.split("-u-").next().unwrap();
@@ -386,6 +389,21 @@ fn why(kind: &str, tag: &str, options: &str, input: &str, expected: &str, answer
     None
 }
 
+/// What a language calls a code, or an empty text.
+fn name(locale: &Locale<'_>, options: &str, code: &str) -> String {
+    let words: Vec<&str> = options.split(' ').collect();
+    let [kind, style, display] = words.as_slice() else { panic!("{options}") };
+    let names = Names::new(locale, width(style));
+    let found = match *kind {
+        "language" => names.language(&Tag::parse(code).expect(code), *display == "dialect"),
+        "region" => names.region(code).map(|name| name.to_string()),
+        "script" => names.script(code).map(|name| name.to_string()),
+        "calendar" => names.calendar(code).map(|name| name.to_string()),
+        _ => panic!("{kind}"),
+    };
+    found.unwrap_or_default()
+}
+
 /// The canonical form of a tag, its likely subtags and its shortest form.
 fn of_tag(shared: &Shared, text: &str) -> String {
     match Tag::parse(text) {
@@ -409,9 +427,10 @@ fn main() {
         }
         let tag = Tag::parse(line.split('\t').nth(1).unwrap()).unwrap();
         let found = shared.find(&tag).unwrap_or_else(|| panic!("there is no {tag}"));
-        if !languages.contains_key(&found.file) {
-            let bytes = std::fs::read(format!("{files}/{}", found.file)).expect("a language's file");
-            languages.insert(found.file, Language::read(bytes).expect("a language's data"));
+        let file = if line.starts_with("name\t") { format!("names/{}", found.file) } else { found.file };
+        if !languages.contains_key(&file) {
+            let bytes = std::fs::read(format!("{files}/{file}")).expect("a language's file");
+            languages.insert(file, Language::read(bytes).expect("a language's data"));
         }
     }
     let mut count = 0;
@@ -425,8 +444,13 @@ fn main() {
         } else {
             let tag = Tag::parse(tag).unwrap();
             let found = shared.find(&tag).unwrap();
-            let locale = languages[&found.file].locale(&found.locale).expect("a locale of the file");
-            answer(&shared, &locale, tag.keyword("nu"), kind, options, input)
+            if *kind == "name" {
+                let locale = languages[&format!("names/{}", found.file)].locale(&found.locale).expect("a locale of the file");
+                name(&locale, options, input)
+            } else {
+                let locale = languages[&found.file].locale(&found.locale).expect("a locale of the file");
+                answer(&shared, &locale, tag.keyword("nu"), kind, options, input)
+            }
         };
         count += 1;
         if answer == **expected {

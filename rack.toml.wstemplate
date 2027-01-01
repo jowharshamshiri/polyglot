@@ -4,7 +4,7 @@ kind = "lib"
 version = "{{ project.version }}"
 toolchain = "0.33.440"
 const-eval = true
-description = "Dates, numbers, currencies, units, plurals, lists and relative times as the world's languages write them, with language tags, by Unicode CLDR"
+description = "Dates, numbers, currencies, units, plurals, lists, relative times and the names of languages and regions as the world's languages write them, with language tags, by Unicode CLDR"
 homepage = "https://github.com/jowharshamshiri/polyglot"
 license = "Apache-2.0"
 

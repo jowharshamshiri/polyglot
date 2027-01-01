@@ -20,6 +20,8 @@ canonical, longest and shortest form of 12,982 tags: each alias and each likely 
 Of dates, in each locale: every style of dates and times; 40 choices of fields, those with an hour in every way to count hours; each value of each option that chooses a field, alone and with a date and a time; the parts of the day at each hour; four calendars; the parts of the day around noon and midnight; the names of 12 time zones in six forms; and 250 ranges or so, some of them within a second. What
 Node.js writes as a narrow space before `PM` is compared as a plain one, which Chromium writes.
 
+Of names, in each locale: every language, region and script that CLDR names in English, and every calendar, long and short; and in each language itself also each of these scripts and regions beside a language, each variant, and codes without a name, as dialects and not: 864,106 names.
+
 **Node.js has CLDR 48.2, and polyglot 49.0.0.** So the comparison is made with files of CLDR 48.2.3, which `make/` makes in the same way. Then what differs is the code and not the data.
 
 ## What differs
@@ -39,6 +41,7 @@ Node.js writes as a narrow space before `PM` is compared as a plain one, which C
 | 16 | **A mistake in CLDR:** its Swedish pattern for ranges of years in other calendars has the day twice. Both write it so, and ICU counts one of them to the other date |
 | 1 | **A pattern in `th`** that ICU has and CLDR's JSON has not |
 | 1 | **Ranges in European Portuguese.** ICU finds no rules for `pt-PT` and polyglot takes those of `pt` |
+| 638 | **Twi.** ICU takes `tw` for an alias of Akan and gives that name. CLDR has one of its own for it |
 | 18 | **Tags without a language.** `und-CW` is `pap` at its shortest by UTS #35, and stays as it is in ICU |
 | 4 | **Aliases** that ICU has otherwise than CLDR's JSON |
 | 2 | **The unknown region `ZZ`,** which ICU removes from a tag when it shortens it |

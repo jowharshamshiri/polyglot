@@ -1,7 +1,7 @@
 // Copyright 2026 The polyglot contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Numbers, sums of money, measures, plurals, lists and times from now as the world's languages write them, and language tags, by
+//! Numbers, sums of money, measures, plurals, lists, dates, times from now and the names of languages and regions as the world's languages write them, and language tags, by
 //! Unicode CLDR 49.0.0.
 //!
 //! The data of the languages is not in the can: a program reads the files that the can's repository makes, and gives their bytes
@@ -19,6 +19,7 @@ mod decimal;
 mod error;
 mod language;
 mod list;
+mod names;
 mod number;
 mod part;
 mod pattern;
@@ -37,6 +38,7 @@ pub use decimal::{Decimal, MAX_EXPONENT, RoundingMode};
 pub use error::{DataError, TagError};
 pub use language::{Language, Locale};
 pub use list::{ListFormat, ListKind};
+pub use names::Names;
 pub use number::{
     CurrencyDisplay, Grouping, MAX_DIGITS, Notation, NumberFormat, Precision, Priority, SignDisplay, Style, UNITS, Width,
 };

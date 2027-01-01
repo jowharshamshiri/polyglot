@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Writes polyglot's data files into the folder OUT, made from the files of Unicode CLDR that fetch.sh puts in the folder DATA:
-//! `shared`, and one for each language of the file LANGUAGES, named by it:
+//! `shared`, one for each language of the file LANGUAGES, named by it, and one in the folder `names` with the names that it has for
+//! languages, regions, scripts and calendars:
 //!
 //!     make DATA LANGUAGES OUT
 //!
@@ -12,6 +13,7 @@
 
 mod dates;
 mod json;
+mod names;
 
 use json::Json;
 use polyglot::{Table, UNITS};
@@ -273,8 +275,8 @@ fn shortened(texts: &Texts) -> Texts {
 }
 
 /// The file of a language: each of its locales with what its parent has otherwise.
-fn language_file(data: &str, world: &World, locales: &[String]) -> Texts {
-    let whole: BTreeMap<String, Texts> = locales.iter().map(|locale| (locale.clone(), resolved(data, world, locale))).collect();
+fn language_file(world: &World, locales: &[String], resolved: &dyn Fn(&str) -> Texts) -> Texts {
+    let whole: BTreeMap<String, Texts> = locales.iter().map(|locale| (locale.clone(), resolved(locale))).collect();
     let mut out = Texts::new();
     for (locale, texts) in &whole {
         let mut chain = vec![format!("{locale}|")];
@@ -560,7 +562,7 @@ fn main() {
         ordinal: supplement(data, "ordinals").at("plurals-type-ordinal"),
         ranges: supplement(data, "pluralRanges").at("plurals"),
     };
-    std::fs::create_dir_all(out).expect("OUT can be made");
+    std::fs::create_dir_all(format!("{out}/names")).expect("OUT can be made");
     let mut languages: Vec<(String, Vec<String>)> = Vec::new();
     for language in list.lines() {
         let start = format!("{language}-");
@@ -570,10 +572,12 @@ fn main() {
     }
     let mut total = 0;
     for (language, locales) in &languages {
-        let texts = language_file(data, &world, locales);
+        let texts = language_file(&world, locales, &|locale| resolved(data, &world, locale));
         let size = write(out, language, &texts);
-        total += size;
-        println!("{language}: {} locales, {} texts, {size} bytes", locales.len(), texts.len());
+        let names = language_file(&world, locales, &|locale| names::resolved(data, locale));
+        let size_of_names = write(&format!("{out}/names"), language, &names);
+        total += size + size_of_names;
+        println!("{language}: {} locales, {} texts, {size} bytes, and {} names, {size_of_names} bytes", locales.len(), texts.len(), names.len());
     }
     let size = write(out, "shared", &shared_file(data, &world, &languages));
     println!("shared: {size} bytes");

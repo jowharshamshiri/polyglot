@@ -1,0 +1,126 @@
+// Copyright 2027 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The names of languages, regions, scripts and calendars.
+
+use crate::language::Locale;
+use crate::number::Width;
+use crate::shared::join;
+use crate::tag::Tag;
+
+/// How a language calls the languages, regions, scripts and calendars of the world. Its locale is of the language's file of names, which
+/// stands beside that of its other texts.
+#[derive(Drop, Clone)]
+pub struct Names<'a> {
+    locale: Locale<'a>,
+    is_short: bool,
+}
+
+impl<'a> Names<'a> {
+    /// A narrow name is the short one: CLDR has no other.
+    pub fn new(locale: &Locale<'a>, width: Width) -> Names<'a> {
+        Names { locale: locale.clone(), is_short: width != Width::Long }
+    }
+
+    fn named(&self, kind: &str, code: &str) -> Option<&'a str> {
+        if self.is_short {
+            if let Some(name) = self.locale.get(&[kind, "-short/", code]) {
+                return Some(name);
+            }
+        }
+        self.locale.get(&[kind, "/", code])
+    }
+
+    /// The name of a region by its code, as `DE` or `419`.
+    pub fn region(&self, code: &str) -> Option<&'a str> {
+        self.named("region", code)
+    }
+
+    /// The name of a script by its code, as `Latn`.
+    pub fn script(&self, code: &str) -> Option<&'a str> {
+        self.named("script", code)
+    }
+
+    /// The name of a calendar by its type in a tag, as `gregory`.
+    pub fn calendar(&self, code: &str) -> Option<&'a str> {
+        self.named("calendar", code)
+    }
+
+    /// The name of a language with the script, the region and the variants of its tag. With `has_dialects`, a language of a region or in a script
+    /// has a name of its own if there is one, as `Austrian German`; otherwise it is `German (Austria)`. None if a part of it has no name.
+    pub fn language(&self, tag: &Tag, has_dialects: bool) -> Option<String> {
+        // No language is none, though CLDR has words for it.
+        if tag.language() == "und" {
+            return None;
+        }
+        // What has to be said beside the name.
+        let (mut script, mut region) = (tag.script(), tag.region());
+        let mut own = None;
+        if has_dialects {
+            own = match (script, region) {
+                (Some(script), Some(region)) => self.named("language", &join(&[tag.language(), "-", script, "-", region])),
+                (Some(part), None) | (None, Some(part)) => self.named("language", &join(&[tag.language(), "-", part])),
+                (None, None) => None,
+            };
+        }
+        let name = match own {
+            Some(name) => {
+                script = None;
+                region = None;
+                name
+            }
+            None => self.named("language", tag.language())?,
+        };
+        let with = self.locale.get(&["name/with"]).unwrap_or("{0} ({1})");
+        let mut details = String::new();
+        if let Some(script) = script {
+            self.add(with, &mut details, self.script(script)?);
+        }
+        if let Some(region) = region {
+            self.add(with, &mut details, self.region(region)?);
+        }
+        for variant in tag.variants() {
+            self.add(with, &mut details, self.named("variant", variant)?);
+        }
+        if details.is_empty() {
+            return Some(String::from(name));
+        }
+        Some(filled(with, name, &details))
+    }
+
+    /// Adds a name to those that stand in the brackets of `with`. Brackets of the same kind are square within.
+    fn add(&self, with: &str, details: &mut String, name: &str) {
+        let is_wide = with.contains('（');
+        let mut inner = String::new();
+        for c in name.chars() {
+            inner.push(match c {
+                '(' if !is_wide => '[',
+                ')' if !is_wide => ']',
+                '（' if is_wide => '［',
+                '）' if is_wide => '］',
+                _ => c,
+            });
+        }
+        *details = if details.is_empty() { inner } else { filled(self.locale.get(&["name/and"]).unwrap_or("{0}, {1}"), details, &inner) };
+    }
+}
+
+/// A pattern with two texts in the places of `{0}` and `{1}`.
+fn filled(pattern: &str, first: &str, second: &str) -> String {
+    let mut out = String::new();
+    let mut rest = pattern;
+    // Each of the two stands once at most.
+    for _ in 0..2 {
+        let (place, text) = match (rest.split_once("{0}"), rest.split_once("{1}")) {
+            (Some(a), Some(b)) => if a.0.len() < b.0.len() { (a, first) } else { (b, second) },
+            (Some(a), None) => (a, first),
+            (None, Some(b)) => (b, second),
+            (None, None) => break,
+        };
+        out.push_str(place.0);
+        out.push_str(text);
+        rest = place.1;
+    }
+    out.push_str(rest);
+    out
+}

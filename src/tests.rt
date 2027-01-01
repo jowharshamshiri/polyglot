@@ -6,7 +6,7 @@
 
 use crate::{
     Calendar, DateFormat, DateStyle, Fields, Form, HourCycle, Shown, ZoneForm, ZoneShown, hour_cycle,
-    CurrencyDisplay, DataError, Decimal, Grouping, Language, ListFormat, ListKind, Notation, NumberFormat, Plural, PluralKind,
+    CurrencyDisplay, DataError, Decimal, Grouping, Language, ListFormat, ListKind, Names, Notation, NumberFormat, Plural, PluralKind,
     Precision, Priority, RelativeFormat, RoundingMode, Shared, SignDisplay, Source, Style, Table, Tag, TagError, TimeUnit, Width, write,
 };
 
@@ -51,6 +51,34 @@ tags=en en-GB en-US
 value/ca/islamicc=islamic-civil
 value/kb/yes=true
 version=49.0.0";
+
+const NAMES: &str = "en-GB|=en-GB| en|
+en-GB|name/with={1}: {0}!
+en-GB|region-short/US=
+en|=en|
+en|calendar/persian=Persian Calendar
+en|language-short/en-US=US English
+en|language/en=English
+en|language/en-US=American English
+en|language/und=Unknown language
+en|language/zh=Chinese
+en|language/zh-Hant=Traditional Chinese
+en|language/zh-Hant-HK=Chinese of Hong Kong
+en|name/and={0}, {1}
+en|name/with={0} ({1})
+en|region-short/US=US
+en|region/HK=Hong Kong
+en|region/MM=Myanmar (Burma)
+en|region/US=United States
+en|script/Hant=Traditional
+en|script/Latn=Latin
+en|variant/fonipa=IPA Phonetics
+zh|=zh|
+zh|language/en=英语
+zh|name/and={0}，{1}
+zh|name/with={0}（{1}）
+zh|region/HK=香港（中国）
+zh|region/US=美国 (USA)";
 
 const LANGUAGE: &str = "cs|=cs|
 cs|compact/latn/long/3/few=0 tisíce
@@ -865,4 +893,42 @@ fn errors_say_what_is_wrong() {
     assert!(DataError::Damaged.to_string() == "the data file is damaged");
     assert!(TagError::Malformed.to_string() == "this is no language tag");
     assert!(language().locale("fr").is_none());
+}
+
+/// What a locale of `NAMES` calls a tag.
+#[partial]
+fn named(locale: &str, width: Width, tag: &str, has_dialects: bool) -> String {
+    let file = Language::read(file(NAMES)).unwrap();
+    let names = Names::new(&file.locale(locale).unwrap(), width);
+    names.language(&Tag::parse(tag).unwrap(), has_dialects).unwrap_or(String::from("-"))
+}
+
+#[test]
+#[partial]
+fn a_language_is_named_with_its_script_region_and_variants() {
+    let of = |tag: &str| named("en", Width::Long, tag, true);
+    assert!(of("en") == "English" && of("en-US") == "American English" && of("zh-Hant") == "Traditional Chinese" && of("zh-Hant-HK") == "Chinese of Hong Kong");
+    // With both a script and a region, the name of one of them alone does not count, as in browsers.
+    assert!(of("zh-Hant-US") == "Chinese (Traditional, United States)" && of("en-US-fonipa") == "American English (IPA Phonetics)");
+    assert!(of("en-Latn-US-fonipa") == "English (Latin, United States, IPA Phonetics)" && of("zh-MM") == "Chinese (Myanmar [Burma])");
+    assert!(named("en", Width::Long, "zh-Hant-HK", false) == "Chinese (Traditional, Hong Kong)" && named("en", Width::Long, "en-US", false) == "English (United States)");
+    // Nothing is named whose parts are not.
+    assert!(of("xx") == "-" && of("en-Qqqq") == "-" && of("en-QQ") == "-" && of("en-1996") == "-" && of("und") == "-" && of("und-US") == "-");
+    // A pattern can have them the other way round.
+    assert!(named("en-GB", Width::Long, "en-HK", true) == "Hong Kong: English!");
+    // Only brackets of the pattern's own kind become square.
+    assert!(named("zh", Width::Long, "en-HK", true) == "英语（香港［中国］）" && named("zh", Width::Long, "en-US", true) == "英语（美国 (USA)）");
+}
+
+#[test]
+#[partial]
+fn a_code_has_a_long_and_a_short_name() {
+    assert!(named("en", Width::Short, "en-US", true) == "US English" && named("en", Width::Narrow, "zh-Hant-US", true) == "Chinese (Traditional, US)");
+    let file = Language::read(file(NAMES)).unwrap();
+    let long = Names::new(&file.locale("en").unwrap(), Width::Long);
+    let short = Names::new(&file.locale("en").unwrap(), Width::Short);
+    assert!(long.region("US") == Some("United States") && short.region("US") == Some("US") && short.region("HK") == Some("Hong Kong") && long.region("us").is_none());
+    assert!(short.script("Latn") == Some("Latin") && long.calendar("persian") == Some("Persian Calendar") && long.calendar("roc").is_none());
+    // Where a region says that there is no short name, the long one stands.
+    assert!(Names::new(&file.locale("en-GB").unwrap(), Width::Short).region("US") == Some("United States"));
 }

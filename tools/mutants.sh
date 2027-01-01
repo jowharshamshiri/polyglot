@@ -243,6 +243,20 @@ mutant number-scientific-word percentages_and_units_have_their_words number.rt '
 mutant number-small-word percentages_and_units_have_their_words number.rt '    if shaped.exponent >= 0 {' '    if true {'
 mutant range-ordinal plural_rules_look_at_what_is_written number.rt '            PluralKind::Ordinal => end,' '            PluralKind::Ordinal => plural::select_range(&self.locale, self.plural(kind, start), end),'
 
+# Names.
+mutant names-short a_code_has_a_long_and_a_short_name names.rt 'is_short: width != Width::Long' 'is_short: width == Width::Short'
+mutant names-long a_code_has_a_long_and_a_short_name names.rt '        if self.is_short {' '        if true {'
+mutant names-dialect a_language_is_named_with_its_script_region_and_variants names.rt '        if has_dialects {' '        if true {'
+mutant names-whole a_language_is_named_with_its_script_region_and_variants names.rt '(Some(script), Some(region)) => self.named("language", &join(&[tag.language(), "-", script, "-", region])),' '(Some(_), Some(_)) => None,'
+mutant names-part a_language_is_named_with_its_script_region_and_variants names.rt '(Some(part), None) | (None, Some(part)) => self.named("language", &join(&[tag.language(), "-", part])),' '(Some(_), None) | (None, Some(_)) => None,'
+mutant names-script a_language_is_named_with_its_script_region_and_variants names.rt '                script = None;' ''
+mutant names-region a_language_is_named_with_its_script_region_and_variants names.rt '                region = None;' ''
+mutant names-root a_language_is_named_with_its_script_region_and_variants names.rt '        if tag.language() == "und" {' '        if false {'
+mutant names-variant a_language_is_named_with_its_script_region_and_variants names.rt 'for variant in tag.variants() {' 'for variant in tag.variants().iter().take(0) {'
+mutant names-brackets a_language_is_named_with_its_script_region_and_variants names.rt ''\''('\'' if !is_wide => '\''['\'',' ''\''('\'' if !is_wide => '\''('\'','
+mutant names-wide a_language_is_named_with_its_script_region_and_variants names.rt 'let is_wide = with.contains('\''（'\'');' 'let is_wide = false;'
+mutant names-order a_language_is_named_with_its_script_region_and_variants names.rt 'if a.0.len() < b.0.len() { (a, first) } else { (b, second) }' '(a, first)'
+
 for name in $only; do
   [[ " ${names[*]} " == *" $name "* ]] || { echo "error: there is no defect $name" >&2; exit 1; }
 done

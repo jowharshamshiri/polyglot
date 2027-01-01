@@ -1,0 +1,62 @@
+// Copyright 2027 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a locale calls languages, regions, scripts, variants and calendars.
+
+use crate::json::Json;
+use crate::{Texts, put, read};
+
+/// Every name that polyglot uses of a locale, as CLDR has it resolved.
+pub fn resolved(data: &str, locale: &str) -> Texts {
+    let mut texts = Texts::new();
+    let main = |file: &str| {
+        let path = format!("cldr-localenames-full/main/{locale}/{file}.json");
+        // English in Shavian letters has no names in CLDR.
+        std::fs::metadata(format!("{data}/{path}")).ok().map(|_| read(data, &path).at("main").at(locale).at("localeDisplayNames"))
+    };
+    for (file, kind) in [("languages", "language"), ("territories", "region"), ("scripts", "script"), ("variants", "variant")] {
+        let Some(found) = main(file) else { continue };
+        for (code, name) in found.at(file).entries() {
+            // Parts of a name, for a menu that puts them together, are not used.
+            let Json::Text(name) = name else { continue };
+            if code.contains("-menu-") {
+                continue;
+            }
+            let code = if kind == "variant" { code.to_ascii_lowercase() } else { code.replace('_', "-") };
+            named(&mut texts, kind, &code, name);
+        }
+    }
+    let Some(found) = main("localeDisplayNames") else { return texts };
+    let patterns = found.at("localeDisplayPattern");
+    put(&mut texts, "name/with".to_string(), &patterns.at("localePattern").text());
+    put(&mut texts, "name/and".to_string(), &patterns.at("localeSeparator").text());
+    if let Some(calendars) = found.find("types").and_then(|types| types.find("calendar").cloned()) {
+        let types = read(data, "cldr-bcp47/bcp47/calendar.json").at("keyword").at("u").at("ca");
+        for (code, name) in calendars.entries() {
+            let Json::Text(name) = name else { continue };
+            // CLDR has older and longer names for two: `gregorian` is `gregory` in a tag.
+            let plain = code.split("-alt-").next().unwrap();
+            let is_alias = |about: &Json| match about {
+                Json::Map(_) => about.find("_alias").is_some_and(|alias| alias.text().split(' ').any(|alias| alias == plain)),
+                _ => false,
+            };
+            if types.find(plain).is_some() {
+                named(&mut texts, "calendar", code, name);
+            } else if let Some((short, _)) = types.entries().iter().find(|found| is_alias(&found.1)) {
+                named(&mut texts, "calendar", &code.replacen(plain, short, 1), name);
+            } else {
+                assert!(plain == "core" || plain == "extension", "{locale}: the calendar {code}");
+            }
+        }
+    }
+    texts
+}
+
+/// Puts the name of a code, or its short name. CLDR has others, for menus or as a second choice, which nothing asks for.
+fn named(texts: &mut Texts, kind: &str, code: &str, name: &str) {
+    match code.split_once("-alt-") {
+        Some((code, "short")) => put(texts, format!("{kind}-short/{code}"), name),
+        Some(_) => {}
+        None => put(texts, format!("{kind}/{code}"), name),
+    }
+}
