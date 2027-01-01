@@ -42,17 +42,34 @@ fn skeleton(pattern: &str) -> String {
     fields.iter().map(|&(c, count)| c.to_string().repeat(count)).collect()
 }
 
+/// The fields of a pattern, each either a number or a name, however wide.
+fn basic(pattern: &str) -> String {
+    let mut out: Vec<String> = letters(pattern).iter().map(|&(c, count)| {
+        // A name counts by its width, of which there are three.
+        let width = if "GEzvOZ".contains(c) || ("ML".contains(c) && count > 2) { count.max(3) } else { 1 };
+        format!("{}{width}", if c == 'L' { 'M' } else { c })
+    }).collect();
+    out.sort();
+    out.concat()
+}
+
 /// Whether polyglot can write each field of a pattern.
 fn is_known(pattern: &str) -> bool {
-    letters(pattern).iter().all(|field| "GyMLEcdaBhHkKmsSzvO".contains(field.0))
+    letters(pattern).iter().all(|field| "GyMLEcdaBhHkKmsSzvOZ".contains(field.0))
 }
 
 /// A style's pattern, which some calendars give with the numbering system of a part of it.
 fn style_text(value: &Json) -> String {
     match value {
-        Json::Map(_) => value.at("_value").text(),
-        _ => value.text(),
+        Json::Map(_) => spaced(&value.at("_value").text()),
+        _ => spaced(&value.text()),
     }
+}
+
+/// The text with plain spaces for narrow ones, which CLDR has before `PM`: programs that read such times did not expect them, and
+/// browsers write plain ones. CLDR has such texts too, but a region can have that of its language beside a time of its own.
+fn spaced(text: &str) -> String {
+    text.replace('\u{202f}', " ")
 }
 
 /// The patterns of one calendar, by their keys after its name.
@@ -68,10 +85,20 @@ fn patterns(calendar: &Json) -> Texts {
             known.insert(skeleton, pattern.to_string());
         }
     };
+    // A style stands for its fields only if no longer one has the same: of Czech `d. M. y` and `dd.MM.yy` the first does.
+    let mut basics: BTreeSet<String> = BTreeSet::new();
     for width in WIDTHS {
         let pattern = style_text(&calendar.at("dateFormats").at(width));
         put(&mut texts, format!("style/{width}"), &pattern);
-        add(skeleton(&pattern), &pattern, false);
+        if basics.insert(basic(&pattern)) {
+            add(skeleton(&pattern), &pattern, false);
+        }
+        let times = calendar.at("timeFormats");
+        let pattern = spaced(&times.at(width).text());
+        put(&mut texts, format!("time/{width}"), &pattern);
+        if basics.insert(basic(&pattern)) {
+            add(skeleton(&pattern), &pattern, false);
+        }
     }
     let formats = calendar.at("dateTimeFormats");
     let available = formats.at("availableFormats");
@@ -79,17 +106,13 @@ fn patterns(calendar: &Json) -> Texts {
         if name.contains('-') {
             continue;
         }
-        let pattern = available.find(&format!("{name}-alt-ascii")).unwrap_or(pattern).text();
+        let pattern = spaced(&pattern.text());
         add(name.clone(), &pattern, true);
     }
     let names: Vec<&str> = known.keys().map(|name| name.as_str()).collect();
     put(&mut texts, "skeletons".to_string(), &names.join(" "));
     for (name, pattern) in &known {
         put(&mut texts, format!("has/{name}"), pattern);
-    }
-    let joins = calendar.at("dateTimeFormats-atTime").at("standard");
-    for width in WIDTHS {
-        put(&mut texts, format!("join/{width}"), &joins.at(width).text());
     }
     for (name, pattern) in formats.at("appendItems").entries() {
         if !name.contains("alt") {
@@ -107,7 +130,7 @@ fn patterns(calendar: &Json) -> Texts {
                 if field.len() != 1 {
                     continue;
                 }
-                let pattern = value.find(&format!("{field}-alt-ascii")).unwrap_or(pattern).text();
+                let pattern = spaced(&pattern.text());
                 if is_known(&pattern) {
                     put(&mut texts, format!("between/{name}/{field}"), &pattern);
                     is_used = true;
@@ -171,10 +194,17 @@ pub fn resolved(data: &str, locale: &str, texts: &mut Texts) {
             continue;
         }
         gregorian_months = months;
+        // How a date and a time are joined, as `{1} 'at' {0}`. Every calendar does it so, but where a language has no such form of
+        // its own the others are joined as the generic calendar's are.
+        let joins = calendar.at("dateTimeFormats-atTime").at("standard");
+        let plain = calendar.at("dateTimeFormats");
+        let has_own = WIDTHS.iter().any(|width| joins.at(width).text() != plain.at(width).text());
+        let others = read(data, &format!("cldr-dates-full/main/{locale}/ca-generic.json")).at("main").at(locale)
+            .at("dates").at("calendars").at("generic").at("dateTimeFormats");
         for width in WIDTHS {
-            let times = calendar.at("timeFormats");
-            let pattern = times.find(&format!("{width}-alt-ascii")).unwrap_or(&times.at(width)).text();
-            put(texts, format!("time/{width}"), &pattern);
+            let join = spaced(&joins.at(width).text());
+            put(texts, format!("date/gregory/join/{width}"), &join);
+            put(texts, format!("date/generic/join/{width}"), &if has_own { join } else { spaced(&others.at(width).text()) });
         }
         for (context, widths) in calendar.at("days").entries() {
             for (width, names) in widths.entries() {
@@ -186,7 +216,7 @@ pub fn resolved(data: &str, locale: &str, texts: &mut Texts) {
         for (width, names) in calendar.at("dayPeriods").at("format").entries() {
             for (period, name) in names.entries() {
                 if !period.contains('-') {
-                    put(texts, format!("period/{width}/{period}"), &name.text());
+                    put(texts, format!("period/{width}/{period}"), &spaced(&name.text()));
                 }
             }
         }
@@ -199,10 +229,8 @@ fn zones(data: &str, locale: &str, texts: &mut Texts) {
     for (from, to) in [("gmtFormat", "offset"), ("hourFormat", "offset-hours"), ("regionFormat", "region")] {
         put(texts, format!("zone/{to}"), &names.at(from).text());
     }
-    if let Some(zero) = names.find("gmtZeroFormat") {
-        put(texts, "zone/offset-none".to_string(), &zero.text());
-    }
-    for (name, widths) in names.at("metazone").entries() {
+    // A language without any writes the offset, or the city.
+    for (name, widths) in names.find("metazone").map_or(Vec::new(), |names| names.entries().to_vec()) {
         for (width, kinds) in widths.entries() {
             if let Json::Map(_) = kinds {
                 for (kind, text) in kinds.entries() {
@@ -212,7 +240,8 @@ fn zones(data: &str, locale: &str, texts: &mut Texts) {
         }
     }
     let mut cities: Vec<(String, String)> = Vec::new();
-    walk(&names.at("zone"), "", &mut |zone, about| {
+    let empty = Json::Map(Vec::new());
+    walk(names.find("zone").unwrap_or(&empty), "", &mut |zone, about| {
         for width in ["long", "short"] {
             if let Some(kinds) = about.find(width) {
                 for (kind, text) in kinds.entries() {
@@ -224,9 +253,44 @@ fn zones(data: &str, locale: &str, texts: &mut Texts) {
             cities.push((format!("zone/{zone}/city"), city.text()));
         }
     });
-    for (key, text) in cities {
+    let mut all: BTreeMap<String, String> = cities.into_iter().collect();
+    // The place of a zone is its country if that has no other, or if it is the one that the country goes by.
+    // English in Shavian letters has no names of countries in CLDR.
+    let path = format!("cldr-localenames-full/main/{locale}/territories.json");
+    if std::fs::metadata(format!("{data}/{path}")).is_ok() {
+        let countries = read(data, &path).at("main").at(locale).at("localeDisplayNames").at("territories");
+        for (zone, country) in places(data) {
+            if let Some(name) = countries.find(&country) {
+                all.insert(format!("zone/{zone}/city"), name.text());
+            }
+        }
+    }
+    for (key, text) in all {
         put(texts, key, &text);
     }
+}
+
+/// The zones that are named by their country, with its code.
+fn places(data: &str) -> Vec<(String, String)> {
+    let mut of_country: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (code, about) in read(data, "cldr-bcp47/bcp47/timezone.json").at("keyword").at("u").at("tz").entries() {
+        let Json::Map(_) = about else { continue };
+        let Some(alias) = about.find("_alias") else { continue };
+        if about.find("_deprecated").is_none() && code.len() == 5 {
+            let zone = alias.text().split(' ').next().unwrap().to_string();
+            of_country.entry(code[..2].to_ascii_uppercase()).or_insert(Vec::new()).push(zone);
+        }
+    }
+    let primary = supplement(data, "primaryZones").at("primaryZones");
+    let mut out = Vec::new();
+    for (country, zones) in of_country {
+        if zones.len() == 1 {
+            out.push((zones[0].clone(), country));
+        } else if let Some(zone) = primary.find(&country) {
+            out.push((zone.text(), country));
+        }
+    }
+    out
 }
 
 /// Calls for each zone of a tree of names, as `America`, `Argentina`, `Salta`.
@@ -276,7 +340,7 @@ pub fn shared(data: &str, texts: &mut Texts) {
         }
     }
     for (region, about) in supplement(data, "timeData").at("timeData").entries() {
-        put(texts, format!("hours/{region}"), &about.at("_preferred").text());
+        put(texts, format!("hours/{}", region.replace('_', "-")), &about.at("_preferred").text());
     }
     for (locale, periods) in supplement(data, "dayPeriods").at("dayPeriodRuleSet").entries() {
         let mut out: Vec<String> = Vec::new();

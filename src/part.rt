@@ -36,6 +36,18 @@ pub enum PartKind {
     Infinity,
     /// An item of a list.
     Element,
+    Era,
+    Year,
+    Month,
+    Weekday,
+    Day,
+    /// `AM`, or a part of the day.
+    DayPeriod,
+    Hour,
+    Minute,
+    Second,
+    FractionalSecond,
+    TimeZoneName,
 }
 
 impl PartKind {
@@ -60,6 +72,17 @@ impl PartKind {
             PartKind::NotANumber => "nan",
             PartKind::Infinity => "infinity",
             PartKind::Element => "element",
+            PartKind::Era => "era",
+            PartKind::Year => "year",
+            PartKind::Month => "month",
+            PartKind::Weekday => "weekday",
+            PartKind::Day => "day",
+            PartKind::DayPeriod => "dayPeriod",
+            PartKind::Hour => "hour",
+            PartKind::Minute => "minute",
+            PartKind::Second => "second",
+            PartKind::FractionalSecond => "fractionalSecond",
+            PartKind::TimeZoneName => "timeZoneName",
         }
     }
 }

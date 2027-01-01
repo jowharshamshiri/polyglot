@@ -216,6 +216,9 @@ fn resolved(data: &str, world: &World, locale: &str) -> Texts {
         }
     }
     let fields = main("dates", "dateFields").at("dates").at("fields");
+    for name in ["era", "year", "month", "day", "weekday", "dayperiod", "hour", "minute", "second", "zone"] {
+        put(&mut texts, format!("field/{name}"), &fields.at(name).at("displayName").text());
+    }
     for unit in ["year", "quarter", "month", "week", "day", "hour", "minute", "second"] {
         for (width, end) in [("long", ""), ("short", "-short"), ("narrow", "-narrow")] {
             let start = format!("relative/{width}/{unit}/");

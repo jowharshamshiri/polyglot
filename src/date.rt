@@ -1,0 +1,521 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Dates and times of day.
+
+use crate::language::Locale;
+use crate::number::Width;
+use crate::part::{Part, PartKind, Source, push, text_of};
+use crate::shared::{Shared, join};
+use crate::skeleton::{Field, Letter, Patterns, Piece, Skeleton, meaning, pieces};
+use crate::zone;
+
+/// A calendar. polyglot writes dates that are in it already, and does not work them out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Calendar {
+    Gregorian,
+    /// The Gregorian with years from 543 BC on.
+    Buddhist,
+    /// That of Iran and Afghanistan.
+    Persian,
+    /// The Gregorian with years from 1912 on, as in Taiwan.
+    Roc,
+}
+
+impl Calendar {
+    /// Its name in language tags, as `gregory`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Calendar::Gregorian => "gregory",
+            Calendar::Buddhist => "buddhist",
+            Calendar::Persian => "persian",
+            Calendar::Roc => "roc",
+        }
+    }
+}
+
+/// A moment as the calendar and the clocks of a place show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown<'a> {
+    /// The number of the era, from 0. The Gregorian calendar has 0 for BC and 1 for AD, and that of Taiwan 0 for the years before 1912. The
+    /// others have 0 alone.
+    pub era: u8,
+    /// The year in its era.
+    pub year: i32,
+    /// From 1.
+    pub month: u8,
+    pub day: u8,
+    /// 0 for Sunday to 6 for Saturday.
+    pub weekday: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+    pub millisecond: u16,
+    pub zone: ZoneShown<'a>,
+}
+
+/// The time zone of a moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZoneShown<'a> {
+    /// Its name in IANA's database, as `Europe/Berlin`. An offset alone has an empty one.
+    pub name: &'a str,
+    /// How many seconds clocks are ahead of UTC.
+    pub offset: i32,
+    /// Whether that is summer time.
+    pub is_summer: bool,
+    /// Whether the place has summer time at all within half a year of the moment. If not, its time is named as standard time, even
+    /// where a name for both is asked for.
+    pub has_summer: bool,
+    /// The moment, in minutes from 1970, 00:00 UTC: some places went over from one named time to another.
+    pub minute: i64,
+}
+
+/// How a field is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// As `5`.
+    Numeric,
+    /// As `05`.
+    TwoDigits,
+    /// As `January`.
+    Long,
+    /// As `Jan`.
+    Short,
+    /// As `J`.
+    Narrow,
+}
+
+/// How a time zone is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneForm {
+    /// As `Central European Standard Time`.
+    Long,
+    /// As `PST`, or `GMT+1` where a language has no such name.
+    Short,
+    /// As `GMT+01:00`.
+    LongOffset,
+    /// As `GMT+1`.
+    ShortOffset,
+    /// As `Central European Time`, whether it is summer or not.
+    LongGeneric,
+    /// As `PT`.
+    ShortGeneric,
+}
+
+/// How hours are counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HourCycle {
+    /// From 0 to 11.
+    H11,
+    /// From 1 to 12.
+    H12,
+    /// From 0 to 23.
+    H23,
+    /// From 1 to 24.
+    H24,
+}
+
+/// The fields to write. `Fields::none()` has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fields {
+    pub weekday: Option<Form>,
+    pub era: Option<Form>,
+    pub year: Option<Form>,
+    pub month: Option<Form>,
+    pub day: Option<Form>,
+    /// The part of the day, as `in the morning`.
+    pub day_period: Option<Form>,
+    pub hour: Option<Form>,
+    pub minute: Option<Form>,
+    pub second: Option<Form>,
+    /// How many digits of a second: 1 to 3, or 0 for none.
+    pub fraction: u8,
+    pub zone: Option<ZoneForm>,
+}
+
+impl Fields {
+    pub fn none() -> Fields {
+        Fields {
+            weekday: None,
+            era: None,
+            year: None,
+            month: None,
+            day: None,
+            day_period: None,
+            hour: None,
+            minute: None,
+            second: None,
+            fraction: 0,
+            zone: None,
+        }
+    }
+
+    fn skeleton(&self, hours: HourCycle) -> Skeleton {
+        let mut letters = Vec::new();
+        let hour = match hours {
+            HourCycle::H11 => 'K',
+            HourCycle::H12 => 'h',
+            HourCycle::H23 => 'H',
+            HourCycle::H24 => 'k',
+        };
+        for (letter, form) in [('G', self.era), ('y', self.year), ('M', self.month), ('E', self.weekday), ('d', self.day),
+            ('B', self.day_period), (hour, self.hour), ('m', self.minute), ('s', self.second)] {
+            let Some(form) = form else { continue };
+            let count = match form {
+                Form::Numeric => 1,
+                Form::TwoDigits => 2,
+                Form::Short => 3,
+                Form::Long => 4,
+                Form::Narrow => 5,
+            };
+            letters.push(Letter { letter, count });
+        }
+        if self.fraction > 0 {
+            letters.push(Letter { letter: 'S', count: self.fraction.min(3) as usize });
+        }
+        if let Some(zone) = self.zone {
+            let (letter, count) = match zone {
+                ZoneForm::Long => ('z', 4),
+                ZoneForm::Short => ('z', 1),
+                ZoneForm::LongOffset => ('O', 4),
+                ZoneForm::ShortOffset => ('O', 1),
+                ZoneForm::LongGeneric => ('v', 4),
+                ZoneForm::ShortGeneric => ('v', 1),
+            };
+            letters.push(Letter { letter, count });
+        }
+        Skeleton { letters }.with_period()
+    }
+}
+
+/// How long a whole date or time is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateStyle {
+    /// As `Tuesday, January 5, 2027`.
+    Full,
+    /// As `January 5, 2027`.
+    Long,
+    /// As `Jan 5, 2027`.
+    Medium,
+    /// As `1/5/27`.
+    Short,
+}
+
+impl DateStyle {
+    fn key(self) -> &'static str {
+        match self {
+            DateStyle::Full => "full",
+            DateStyle::Long => "long",
+            DateStyle::Medium => "medium",
+            DateStyle::Short => "short",
+        }
+    }
+}
+
+/// How a language writes dates and times.
+#[derive(Drop, Clone)]
+pub struct DateFormat<'a> {
+    locale: Locale<'a>,
+    shared: &'a Shared,
+    calendar: Calendar,
+    digits: Vec<String>,
+    pattern: Vec<Piece>,
+}
+
+/// The hours that people of a language's region count by.
+pub fn hour_cycle(shared: &Shared, language: &str, region: &str) -> HourCycle {
+    let own = shared.text(&join(&["hours/", language, "-", region])).or(shared.text(&join(&["hours/", region])));
+    match own.or(shared.text("hours/001")) {
+        Some("h") => HourCycle::H12,
+        Some("K") => HourCycle::H11,
+        Some("k") => HourCycle::H24,
+        _ => HourCycle::H23,
+    }
+}
+
+impl<'a> DateFormat<'a> {
+    /// Writes these fields, in the order and with the signs of the language.
+    pub fn of_fields(locale: &Locale<'a>, shared: &'a Shared, calendar: Calendar, hours: HourCycle, fields: Fields) -> DateFormat<'a> {
+        let patterns = Patterns::new(locale, calendar.name());
+        DateFormat::new(locale, shared, calendar, patterns.best(&fields.skeleton(hours)))
+    }
+
+    /// Writes a whole date, a whole time or both, as the language does.
+    pub fn of_styles(locale: &Locale<'a>, shared: &'a Shared, calendar: Calendar, hours: HourCycle, date: Option<DateStyle>,
+        time: Option<DateStyle>) -> DateFormat<'a>
+    {
+        let patterns = Patterns::new(locale, calendar.name());
+        let day = match date {
+            Some(style) => pieces(patterns.text(&join(&["style/", style.key()])).unwrap_or("y-MM-dd")),
+            None => Vec::new(),
+        };
+        let clock = match time {
+            Some(style) => with_hours(&patterns, pieces(patterns.text(&join(&["time/", style.key()])).unwrap_or("HH:mm:ss")), hours),
+            None => Vec::new(),
+        };
+        let pattern = match (date, time) {
+            (Some(style), Some(_)) => patterns.joined(style.key(), &day, &clock),
+            (Some(_), None) => day,
+            _ => clock,
+        };
+        DateFormat::new(locale, shared, calendar, pattern)
+    }
+
+    fn new(locale: &Locale<'a>, shared: &'a Shared, calendar: Calendar, pattern: Vec<Piece>) -> DateFormat<'a> {
+        let digits = crate::number::digits_in(shared.digits("latn").unwrap_or("0123456789"));
+        let format = DateFormat { locale: locale.clone(), shared, calendar, digits, pattern };
+        format.numbering_system(locale.numbering_system())
+    }
+
+    /// The same with another numbering system. One that is not in `Shared::numbering_systems` changes nothing.
+    pub fn numbering_system(mut self, system: &str) -> DateFormat<'a> {
+        if let Some(digits) = self.shared.digits(system) {
+            self.digits = crate::number::digits_in(digits);
+        }
+        self
+    }
+
+    /// The pattern in the letters of UTS #35, as `d. MMMM y`, which says what fields there are and how wide.
+    pub fn pattern(&self) -> String {
+        let mut out = String::new();
+        for piece in self.pattern.as_slice() {
+            match piece {
+                Piece::Field(letter) => {
+                    for _ in 0..letter.count {
+                        out.push(letter.letter);
+                    }
+                }
+                Piece::Text(text) => {
+                    let is_plain = !text.chars().any(|c| c.is_ascii_alphabetic() || c == '\'');
+                    if is_plain {
+                        out.push_str(text);
+                    } else {
+                        out.push('\'');
+                        out.push_str(&text.replace("'", "''"));
+                        out.push('\'');
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn format(&self, shown: &Shown<'_>) -> String {
+        text_of(&self.format_to_parts(shown))
+    }
+
+    /// The same in parts.
+    pub fn format_to_parts(&self, shown: &Shown<'_>) -> Vec<Part> {
+        let mut out = Vec::new();
+        self.write(&mut out, &self.pattern, shown, Source::Shared);
+        out
+    }
+
+    fn write(&self, out: &mut Vec<Part>, pattern: &[Piece], shown: &Shown<'_>, source: Source) {
+        let mut has_minutes = false;
+        for piece in pattern {
+            if let Piece::Field(Letter { letter: 'm', .. }) = piece {
+                has_minutes = true;
+            }
+        }
+        let mut is_after_second = false;
+        for piece in pattern {
+            match piece {
+                Piece::Text(text) => {
+                    push(out, PartKind::Literal, text, source);
+                    is_after_second = false;
+                }
+                Piece::Field(letter) => {
+                    if letter.letter == 'S' && is_after_second {
+                        let sign = self.locale.get(&["symbol/", self.locale.numbering_system(), "/decimal"]).unwrap_or(".");
+                        push(out, PartKind::Literal, sign, source);
+                    }
+                    is_after_second = letter.letter == 's';
+                    if let Some((kind, text)) = self.field(*letter, shown, has_minutes) {
+                        push(out, kind, &text, source);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A number with at least so many digits.
+    fn number(&self, value: u32, least: usize) -> String {
+        let text = value.to_string();
+        let mut out = String::new();
+        for _ in text.len()..least {
+            out.push_str(self.digit(0));
+        }
+        for byte in text.bytes() {
+            out.push_str(self.digit(byte.wrapping_sub(b'0')));
+        }
+        out
+    }
+
+    fn digit(&self, digit: u8) -> &str {
+        match self.digits.get(digit as usize) {
+            Some(text) => text,
+            None => "",
+        }
+    }
+
+    fn named(&self, start: &str, count: usize, name: &str) -> Option<String> {
+        let width = match count {
+            4 => "wide",
+            5 => "narrow",
+            6 => "short",
+            _ => "abbreviated",
+        };
+        self.locale.get(&[start, "/", width, "/", name]).map(String::from)
+    }
+
+    fn field(&self, letter: Letter, shown: &Shown<'_>, has_minutes: bool) -> Option<(PartKind, String)> {
+        let count = letter.count;
+        let (field, _) = meaning(letter)?;
+        Some(match field {
+            Field::Era => {
+                let era = shown.era.to_string();
+                (PartKind::Era, self.named(&join(&["era/", self.calendar.name()]), count, &era).unwrap_or(era))
+            }
+            Field::Year => {
+                let year = shown.year.unsigned_abs();
+                (PartKind::Year, if count == 2 { self.number(year % 100, 2) } else { self.number(year, count) })
+            }
+            Field::Month => {
+                let name = if count > 2 { self.month(letter, shown.month) } else { None };
+                (PartKind::Month, name.unwrap_or(self.number(shown.month as u32, if count > 2 { 1 } else { count })))
+            }
+            Field::Weekday => {
+                let names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+                let name = names.get(shown.weekday as usize).copied().unwrap_or("sun");
+                let start = if letter.letter == 'c' { "day/stand-alone" } else { "day/format" };
+                (PartKind::Weekday, self.named(start, count, name).unwrap_or(String::from(name)))
+            }
+            Field::Day => (PartKind::Day, self.number(shown.day as u32, count)),
+            Field::Period => (PartKind::DayPeriod, self.period(letter, shown, has_minutes)),
+            Field::Hour => {
+                let hour = shown.hour as u32;
+                let hour = match letter.letter {
+                    'K' => hour % 12,
+                    'h' => if hour % 12 == 0 { 12 } else { hour % 12 },
+                    'k' => if hour == 0 { 24 } else { hour },
+                    _ => hour,
+                };
+                (PartKind::Hour, self.number(hour, count))
+            }
+            Field::Minute => (PartKind::Minute, self.number(shown.minute as u32, count)),
+            Field::Second => (PartKind::Second, self.number(shown.second as u32, count)),
+            Field::Fraction => {
+                let value = shown.millisecond as u32;
+                let value = match count {
+                    1 => value / 100,
+                    2 => value / 10,
+                    _ => value,
+                };
+                (PartKind::FractionalSecond, self.number(value, count.min(3)))
+            }
+            Field::Zone => (PartKind::TimeZoneName, self.zone(letter, &shown.zone)),
+        })
+    }
+
+    fn month(&self, letter: Letter, month: u8) -> Option<String> {
+        let context = if letter.letter == 'L' { "/stand-alone" } else { "/format" };
+        let month = month.to_string();
+        let own = self.named(&join(&["month/", self.calendar.name(), context]), letter.count, &month);
+        match own {
+            Some(name) => Some(name),
+            None => self.named(&join(&["month/gregory", context]), letter.count, &month),
+        }
+    }
+
+    /// `AM`, or for `B` the part of the day, as `in the morning`.
+    fn period(&self, letter: Letter, shown: &Shown<'_>, has_minutes: bool) -> String {
+        let half = if shown.hour < 12 { "am" } else { "pm" };
+        let mut name = String::from(half);
+        if letter.letter == 'B' {
+            if let Some(found) = self.part_of_day(shown, has_minutes) {
+                if self.named("period", letter.count, found).is_some() {
+                    name = String::from(found);
+                }
+            }
+        }
+        self.named("period", letter.count, &name).unwrap_or(name)
+    }
+
+    /// The part of the day by the rules of the language.
+    fn part_of_day(&self, shown: &Shown<'_>, has_minutes: bool) -> Option<&'a str> {
+        let language = self.locale.language();
+        let rules = self.shared.text(&join(&["periods/", self.locale.name()])).or(self.shared.text(&join(&["periods/", language])))?;
+        let is_whole = !has_minutes || (shown.minute == 0 && shown.second == 0);
+        let hour = shown.hour as u32;
+        let mut found = None;
+        for rule in rules.split(';') {
+            let (name, times) = rule.split_once(' ')?;
+            let (from, to) = times.split_once(' ')?;
+            let (from, to) = (from.parse::<u32>().ok()?, to.parse::<u32>().ok()?);
+            let is_in = if from < to { from <= hour && hour < to } else { from <= hour || hour < to };
+            if from == to {
+                // Noon and midnight are moments.
+                if is_whole && hour == from % 24 {
+                    return Some(name);
+                }
+            } else if is_in {
+                found = Some(name);
+            }
+        }
+        found
+    }
+
+    fn zone(&self, letter: Letter, zone: &ZoneShown<'_>) -> String {
+        let width = if letter.count >= 4 { Width::Long } else { Width::Short };
+        let text = match letter.letter {
+            'O' => zone::offset(&self.locale, zone.offset, width),
+            'v' => zone::generic(&self.locale, self.shared, zone, width),
+            _ => zone::specific(&self.locale, self.shared, zone, width),
+        };
+        let mut out = String::new();
+        for c in text.chars() {
+            match c.to_digit(10) {
+                Some(digit) => out.push_str(self.digit(u8::try_from(digit).unwrap_or(0))),
+                None => out.push(c),
+            }
+        }
+        out
+    }
+}
+
+/// A style's time with another count of hours: where the language counts otherwise, the nearest pattern for that.
+fn with_hours(patterns: &Patterns<'_>, pattern: Vec<Piece>, hours: HourCycle) -> Vec<Piece> {
+    let (is_twelve, wanted) = match hours {
+        HourCycle::H11 => (true, 'K'),
+        HourCycle::H12 => (true, 'h'),
+        HourCycle::H23 => (false, 'H'),
+        HourCycle::H24 => (false, 'k'),
+    };
+    let mut letters = Vec::new();
+    let mut is_same = false;
+    for piece in pattern.as_slice() {
+        if let Piece::Field(letter) = piece {
+            let mut letter = *letter;
+            if let Some((Field::Hour, _)) = meaning(letter) {
+                is_same = (letter.letter == 'h' || letter.letter == 'K') == is_twelve;
+                letter.letter = wanted;
+            }
+            if let Some((Field::Period, _)) = meaning(letter) {
+                continue;
+            }
+            letters.push(letter);
+        }
+    }
+    let chosen = if is_same { pattern } else { patterns.best(&Skeleton { letters }.with_period()) };
+    let mut out = Vec::new();
+    for piece in chosen.as_slice() {
+        match piece {
+            Piece::Field(letter) if matches!(meaning(*letter), Some((Field::Hour, _))) => {
+                out.push(Piece::Field(Letter { letter: wanted, count: letter.count }));
+            }
+            _ => out.push(piece.clone()),
+        }
+    }
+    out
+}

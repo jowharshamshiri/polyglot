@@ -1,0 +1,446 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which pattern of a language is the nearest to the fields that are asked for (UTS #35, Matching Skeletons).
+//!
+//! A skeleton is the letters of a pattern in a fixed order, as `yMMMd`. How far two are from each other is counted as ICU does,
+//! so that a page sees the dates that it sees in browsers.
+
+use crate::language::Locale;
+use crate::shared::join;
+
+/// The fields of a date, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Era,
+    Year,
+    Month,
+    Weekday,
+    Day,
+    Period,
+    Hour,
+    Minute,
+    Second,
+    Fraction,
+    Zone,
+}
+
+pub const FIELDS: [Field; 11] = [
+    Field::Era, Field::Year, Field::Month, Field::Weekday, Field::Day, Field::Period, Field::Hour, Field::Minute, Field::Second,
+    Field::Fraction, Field::Zone,
+];
+
+impl Field {
+    /// Whether it is of the time and not of the date.
+    fn is_time(self) -> bool {
+        match self {
+            Field::Era | Field::Year | Field::Month | Field::Weekday | Field::Day => false,
+            _ => true,
+        }
+    }
+
+    /// Its name in CLDR's `appendItems`, and that of its word.
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Field::Era => ("Era", "era"),
+            Field::Year => ("Year", "year"),
+            Field::Month => ("Month", "month"),
+            Field::Weekday => ("Day-Of-Week", "weekday"),
+            Field::Day => ("Day", "day"),
+            Field::Period => ("Day", "dayperiod"),
+            Field::Hour => ("Hour", "hour"),
+            Field::Minute => ("Minute", "minute"),
+            Field::Second | Field::Fraction => ("Second", "second"),
+            Field::Zone => ("Timezone", "zone"),
+        }
+    }
+}
+
+/// A letter of a pattern and how often it stands there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Letter {
+    pub letter: char,
+    pub count: usize,
+}
+
+/// What a letter stands for, and a number for how it is written: names are below 0, from narrow to long, and numbers are above, by
+/// their digits. Letters for the same field differ a little.
+pub fn meaning(letter: Letter) -> Option<(Field, i32)> {
+    let digits = 256i32.saturating_add(letter.count.try_into().unwrap_or(0));
+    let name = match letter.count {
+        0 | 1 | 2 | 3 => -259,
+        4 => -260,
+        5 => -257,
+        _ => -258,
+    };
+    let either = if letter.count <= 2 { digits } else { name };
+    Some(match letter.letter {
+        'G' => (Field::Era, name),
+        'y' => (Field::Year, digits),
+        'M' => (Field::Month, either),
+        'L' => (Field::Month, if letter.count <= 2 { digits.saturating_add(16) } else { name.saturating_sub(16) }),
+        'E' => (Field::Weekday, name),
+        'c' => (Field::Weekday, if letter.count <= 2 { digits.saturating_add(32) } else { name.saturating_sub(32) }),
+        'd' => (Field::Day, digits),
+        'a' => (Field::Period, name),
+        'B' => (Field::Period, name.saturating_sub(48)),
+        'H' => (Field::Hour, digits.saturating_add(160)),
+        'k' => (Field::Hour, digits.saturating_add(176)),
+        'h' => (Field::Hour, digits),
+        'K' => (Field::Hour, digits.saturating_add(16)),
+        'm' => (Field::Minute, digits),
+        's' => (Field::Second, digits),
+        'S' => (Field::Fraction, digits),
+        'z' => (Field::Zone, name),
+        'O' => (Field::Zone, name.saturating_sub(16)),
+        'v' => (Field::Zone, name.saturating_sub(32)),
+        // Only known patterns have it, for `+0100`.
+        'Z' => (Field::Zone, match letter.count {
+            4 => -260,
+            5 => -259,
+            _ => -257,
+        }),
+        _ => return None,
+    })
+}
+
+/// A piece of a pattern.
+#[derive(Drop, Clone, PartialEq, Eq)]
+pub enum Piece {
+    Field(Letter),
+    Text(String),
+}
+
+/// Parts a pattern into fields and the text between them. In quotes letters stand for themselves, and two quotes for one.
+pub fn pieces(pattern: &str) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec::new();
+    let mut is_quoted = false;
+    let mut is_after_quote = false;
+    for c in pattern.chars() {
+        if c == '\'' {
+            if is_after_quote {
+                add_text(&mut out, '\'');
+            }
+            is_quoted = !is_quoted;
+            is_after_quote = !is_after_quote;
+            continue;
+        }
+        is_after_quote = false;
+        if is_quoted || !c.is_ascii_alphabetic() {
+            add_text(&mut out, c);
+            continue;
+        }
+        if let Some(Piece::Field(last)) = out.last_mut() {
+            if last.letter == c {
+                last.count = last.count.saturating_add(1);
+                continue;
+            }
+        }
+        out.push(Piece::Field(Letter { letter: c, count: 1 }));
+    }
+    out
+}
+
+fn add_text(out: &mut Vec<Piece>, c: char) {
+    if let Some(Piece::Text(last)) = out.last_mut() {
+        last.push(c);
+        return;
+    }
+    out.push(Piece::Text(c.to_string()));
+}
+
+/// Appends pieces, joining texts that meet.
+pub fn append(out: &mut Vec<Piece>, pieces: &[Piece]) {
+    for piece in pieces {
+        if let (Some(Piece::Text(last)), Piece::Text(text)) = (out.last_mut(), piece) {
+            last.push_str(text);
+            continue;
+        }
+        out.push(piece.clone());
+    }
+}
+
+/// The letter for each field that is asked for, or that a pattern has.
+#[derive(Drop, Clone, PartialEq, Eq)]
+pub struct Skeleton {
+    pub letters: Vec<Letter>,
+}
+
+impl Skeleton {
+    /// Reads `yMMMd`.
+    pub fn read(text: &str) -> Skeleton {
+        let mut letters = Vec::new();
+        for piece in pieces(text).as_slice() {
+            if let Piece::Field(letter) = piece {
+                letters.push(*letter);
+            }
+        }
+        Skeleton { letters }.with_period()
+    }
+
+    /// An hour up to 12 has AM or PM beside it, and one up to 24 has not.
+    pub fn with_period(mut self) -> Skeleton {
+        let is_twelve = self.has_letter('h') || self.has_letter('K');
+        let has_period = self.letter(Field::Period).is_some();
+        if is_twelve && !has_period {
+            self.letters.push(Letter { letter: 'a', count: 1 });
+        } else if !is_twelve && has_period && self.letter(Field::Hour).is_some() {
+            let mut kept = Vec::new();
+            for &letter in self.letters.as_slice() {
+                if letter.letter != 'a' && letter.letter != 'B' {
+                    kept.push(letter);
+                }
+            }
+            self.letters = kept;
+        }
+        self
+    }
+
+    fn has_letter(&self, letter: char) -> bool {
+        for other in self.letters.as_slice() {
+            if other.letter == letter {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn letter(&self, field: Field) -> Option<Letter> {
+        for &letter in self.letters.as_slice() {
+            if let Some((own, _)) = meaning(letter) {
+                if own == field {
+                    return Some(letter);
+                }
+            }
+        }
+        None
+    }
+
+    fn kind(&self, field: Field) -> i32 {
+        match self.letter(field) {
+            Some(letter) => meaning(letter).map_or(0, |found| found.1),
+            None => 0,
+        }
+    }
+
+    /// The fields of the time alone, or of the date.
+    pub fn part(&self, is_time: bool) -> Skeleton {
+        let mut letters = Vec::new();
+        for &letter in self.letters.as_slice() {
+            if let Some((field, _)) = meaning(letter) {
+                if field.is_time() == is_time {
+                    letters.push(letter);
+                }
+            }
+        }
+        Skeleton { letters }
+    }
+
+    fn only(&self, fields: &[Field]) -> Skeleton {
+        let mut letters = Vec::new();
+        for &letter in self.letters.as_slice() {
+            if let Some((field, _)) = meaning(letter) {
+                if fields.contains(&field) {
+                    letters.push(letter);
+                }
+            }
+        }
+        Skeleton { letters }
+    }
+}
+
+/// How far a pattern is from what is asked for, with the fields that it lacks and whether it has others.
+#[derive(Drop)]
+struct Distance {
+    size: i64,
+    missing: Vec<Field>,
+    has_more: bool,
+}
+
+fn distance(wanted: &Skeleton, other: &Skeleton) -> Distance {
+    let mut out = Distance { size: 0, missing: Vec::new(), has_more: false };
+    for field in FIELDS {
+        let (mine, theirs) = (wanted.kind(field), other.kind(field));
+        if mine == theirs {
+            continue;
+        }
+        if mine == 0 {
+            out.size = out.size.saturating_add(65_536);
+            out.has_more = true;
+        } else if theirs == 0 {
+            out.size = out.size.saturating_add(4_096);
+            out.missing.push(field);
+        } else {
+            out.size = out.size.saturating_add(mine.abs_diff(theirs) as i64);
+        }
+    }
+    out
+}
+
+/// The patterns of a calendar.
+#[derive(Drop)]
+pub struct Patterns<'a> {
+    locale: Locale<'a>,
+    calendar: String,
+    known: Vec<(&'a str, Skeleton)>,
+}
+
+/// A pattern of the language with how it was found.
+#[derive(Drop)]
+struct Nearest {
+    pattern: Vec<Piece>,
+    skeleton: Skeleton,
+    missing: Vec<Field>,
+    has_more: bool,
+}
+
+impl<'a> Patterns<'a> {
+    pub fn new(locale: &Locale<'a>, calendar: &str) -> Patterns<'a> {
+        let mut out = Patterns { locale: locale.clone(), calendar: String::from(calendar), known: Vec::new() };
+        let mut known = Vec::new();
+        for name in out.text("skeletons").unwrap_or("").split(' ') {
+            known.push((name, Skeleton::read(name)));
+        }
+        out.known = known;
+        out
+    }
+
+    /// A text of the calendar, or the one that most calendars have.
+    pub fn text(&self, name: &str) -> Option<&'a str> {
+        let own = self.locale.get(&["date/", &self.calendar, "/", name]);
+        if own.is_some() || self.calendar.as_str() == "gregory" { own } else { self.locale.get(&["date/generic/", name]) }
+    }
+
+    fn nearest(&self, wanted: &Skeleton) -> Option<Nearest> {
+        let mut best: Option<(i64, &'a str, &Skeleton, Distance)> = None;
+        for (name, skeleton) in self.known.as_slice() {
+            let found = distance(wanted, skeleton);
+            let is_nearer = match &best {
+                Some(best) => found.size < best.0,
+                None => true,
+            };
+            if is_nearer {
+                best = Some((found.size, *name, skeleton, found));
+            }
+        }
+        let (_, name, skeleton, distance) = best?;
+        Some(Nearest {
+            pattern: pieces(self.text(&join(&["has/", name]))?),
+            skeleton: skeleton.clone(),
+            missing: distance.missing,
+            has_more: distance.has_more,
+        })
+    }
+
+    /// The pattern for the fields that are asked for.
+    pub fn best(&self, wanted: &Skeleton) -> Vec<Piece> {
+        let Some(nearest) = self.nearest(wanted) else { return Vec::new() };
+        if nearest.missing.is_empty() && !nearest.has_more {
+            return adjusted(&nearest, wanted);
+        }
+        let (date, time) = (wanted.part(false), wanted.part(true));
+        if time.letters.is_empty() {
+            return self.completed(&date);
+        }
+        if date.letters.is_empty() {
+            return self.completed(&time);
+        }
+        // How date and time are joined goes by how long the date is.
+        let width = match date.letter(Field::Month) {
+            Some(month) if month.count == 4 => if date.letter(Field::Weekday).is_some() { "full" } else { "long" },
+            Some(month) if month.count == 3 => "medium",
+            _ => "short",
+        };
+        self.joined(width, &self.completed(&date), &self.completed(&time))
+    }
+
+    /// A date and a time in one pattern.
+    pub fn joined(&self, width: &str, date: &[Piece], time: &[Piece]) -> Vec<Piece> {
+        filled(self.text(&join(&["join/", width])).unwrap_or("{1} {0}"), &[time, date])
+    }
+
+    /// The nearest pattern, with each field that it lacks added by a pattern of its own.
+    fn completed(&self, wanted: &Skeleton) -> Vec<Piece> {
+        let Some(nearest) = self.nearest(wanted) else { return Vec::new() };
+        let mut out = adjusted(&nearest, wanted);
+        let mut missing = nearest.missing;
+        for _ in FIELDS {
+            let Some(&last) = missing.last() else { break };
+            if last == Field::Fraction && missing.len() == 1 && wanted.letter(Field::Second).is_some() {
+                break;
+            }
+            let Some(next) = self.nearest(&wanted.only(&missing)) else { break };
+            let (append, name) = last.names();
+            let word = self.locale.get(&["field/", name]).unwrap_or("");
+            let pattern = self.text(&join(&["append/", append])).unwrap_or("{0} {1}");
+            let mut third = Vec::new();
+            third.push(Piece::Text(String::from(word)));
+            out = filled(pattern, &[&out, &adjusted(&next, wanted), &third]);
+            missing = next.missing;
+        }
+        out
+    }
+}
+
+/// A pattern with the places `{0}` to `{2}` filled.
+pub fn filled(pattern: &str, parts: &[&[Piece]]) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec::new();
+    for (index, part) in pattern.split('{').enumerate() {
+        let mut text = part;
+        if index > 0 {
+            if let Some((number, rest)) = part.split_once('}') {
+                if let Some(pieces) = number.parse::<usize>().ok().and_then(|number| parts.get(number)) {
+                    append(&mut out, pieces);
+                }
+                text = rest;
+            }
+        }
+        // What stands here is text, with or without quotes.
+        let mut plain = String::new();
+        for c in text.chars() {
+            if c != '\'' {
+                plain.push(c);
+            }
+        }
+        if !plain.is_empty() {
+            let mut piece = Vec::new();
+            piece.push(Piece::Text(plain));
+            append(&mut out, &piece);
+        }
+    }
+    out
+}
+
+/// The pattern with its fields as wide as they are asked for, where that is another width than the pattern was known for.
+fn adjusted(found: &Nearest, wanted: &Skeleton) -> Vec<Piece> {
+    let mut out = Vec::new();
+    for piece in found.pattern.as_slice() {
+        let Piece::Field(own) = piece else {
+            out.push(piece.clone());
+            continue;
+        };
+        let own = *own;
+        let Some((field, kind)) = meaning(own) else { continue };
+        let Some(asked) = wanted.letter(field) else {
+            out.push(Piece::Field(own));
+            continue;
+        };
+        let count = if asked.letter == 'E' && asked.count < 3 { 3 } else { asked.count };
+        let known = found.skeleton.letter(field);
+        let is_known_number = known.and_then(meaning).map_or(0, |found| found.1) > 0;
+        let keeps = match field {
+            // Minutes and seconds are as the language has them in this place.
+            Field::Minute | Field::Second => true,
+            _ => known.map_or(0, |letter| letter.count) == count || (kind > 0) != is_known_number,
+        };
+        let letter = match field {
+            Field::Month | Field::Weekday | Field::Year => own.letter,
+            _ => asked.letter,
+        };
+        out.push(Piece::Field(Letter { letter, count: if keeps { own.count } else { count } }));
+        if let (Field::Second, Some(fraction)) = (field, wanted.letter(Field::Fraction)) {
+            out.push(Piece::Field(fraction));
+        }
+    }
+    out
+}

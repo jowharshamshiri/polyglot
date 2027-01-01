@@ -10,7 +10,7 @@
 #![dialect(Rust)]
 
 use polyglot::{
-    CurrencyDisplay, Decimal, Grouping, Language, ListFormat, ListKind, Locale, Notation, NumberFormat, Part, PluralKind, Precision, Priority,
+    Calendar, CurrencyDisplay, DateFormat, DateStyle, Decimal, Fields, Form, HourCycle, Shown, ZoneForm, ZoneShown, hour_cycle, Grouping, Language, ListFormat, ListKind, Locale, Notation, NumberFormat, Part, PluralKind, Precision, Priority,
     RelativeFormat, RoundingMode, Shared, SignDisplay, Source, Style, Tag, TimeUnit, Width,
 };
 use std::collections::{BTreeMap, HashMap};
@@ -179,8 +179,98 @@ fn answer(shared: &Shared, locale: &Locale<'_>, kind: &str, options: &str, input
             let format = RelativeFormat::new(locale, NumberFormat::new(locale, shared), width(fields[0]), fields[1] == "auto");
             joined(&format.format_to_parts(&number(input), unit))
         }
+        "date" => date(shared, locale, options, input),
         _ => panic!("{kind} is no kind of case"),
     }
+}
+
+fn style(name: &str) -> DateStyle {
+    match name {
+        "full" => DateStyle::Full,
+        "long" => DateStyle::Long,
+        "medium" => DateStyle::Medium,
+        "short" => DateStyle::Short,
+        _ => panic!("{name} is no style"),
+    }
+}
+
+/// A date with the options `CALENDAR HOURS NAME=VALUE...`, as record/dates.js writes them.
+fn date(shared: &Shared, locale: &Locale<'_>, options: &str, input: &str) -> String {
+    let parts: Vec<&str> = input.split(' ').collect();
+    let at = |index: usize| parts[index].parse::<i64>().unwrap();
+    let shown = Shown {
+        era: at(0) as u8,
+        year: at(1) as i32,
+        month: at(2) as u8,
+        day: at(3) as u8,
+        weekday: at(4) as u8,
+        hour: at(5) as u8,
+        minute: at(6) as u8,
+        second: at(7) as u8,
+        millisecond: at(8) as u16,
+        zone: ZoneShown { name: parts[9], offset: at(10) as i32, is_summer: at(11) == 1, has_summer: at(12) == 1, minute: at(13) },
+    };
+    let words: Vec<&str> = options.split(' ').collect();
+    let calendar = match words[0] {
+        "gregory" => Calendar::Gregorian,
+        "buddhist" => Calendar::Buddhist,
+        "persian" => Calendar::Persian,
+        "roc" => Calendar::Roc,
+        name => panic!("{name} is no calendar"),
+    };
+    let hours = match words[1] {
+        "h11" => HourCycle::H11,
+        "h12" => HourCycle::H12,
+        "h23" => HourCycle::H23,
+        "h24" => HourCycle::H24,
+        _ => {
+            let whole = shared.maximized(&Tag::parse(locale.name()).unwrap());
+            hour_cycle(shared, whole.language(), whole.region().unwrap_or("001"))
+        }
+    };
+    let mut styles = (None, None);
+    let mut fields = Fields::none();
+    for word in &words[2..] {
+        for option in word.split(',') {
+            let (name, value) = option.split_once('=').unwrap();
+            let form = match value {
+                "2-digit" => Form::TwoDigits,
+                "long" => Form::Long,
+                "short" => Form::Short,
+                "narrow" => Form::Narrow,
+                _ => Form::Numeric,
+            };
+            match name {
+                "date" => styles.0 = Some(style(value)),
+                "time" => styles.1 = Some(style(value)),
+                "E" => fields.weekday = Some(form),
+                "G" => fields.era = Some(form),
+                "y" => fields.year = Some(form),
+                "M" => fields.month = Some(form),
+                "d" => fields.day = Some(form),
+                "B" => fields.day_period = Some(form),
+                "h" => fields.hour = Some(form),
+                "m" => fields.minute = Some(form),
+                "s" => fields.second = Some(form),
+                "S" => fields.fraction = value.parse().unwrap(),
+                "z" => fields.zone = Some(match value {
+                    "long" => ZoneForm::Long,
+                    "short" => ZoneForm::Short,
+                    "longOffset" => ZoneForm::LongOffset,
+                    "shortOffset" => ZoneForm::ShortOffset,
+                    "longGeneric" => ZoneForm::LongGeneric,
+                    "shortGeneric" => ZoneForm::ShortGeneric,
+                    _ => panic!("{value}"),
+                }),
+                _ => panic!("{name} is no field"),
+            }
+        }
+    }
+    let format = match styles {
+        (None, None) => DateFormat::of_fields(locale, shared, calendar, hours, fields),
+        (date, time) => DateFormat::of_styles(locale, shared, calendar, hours, date, time),
+    };
+    joined(&format.format_to_parts(&shown))
 }
 
 /// The text of an answer without what its parts are.

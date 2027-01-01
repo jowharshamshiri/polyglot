@@ -13,6 +13,7 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod date;
 mod decimal;
 mod error;
 mod language;
@@ -23,9 +24,14 @@ mod pattern;
 mod plural;
 mod relative;
 mod shared;
+mod skeleton;
 mod table;
 mod tag;
+mod zone;
 
+pub use date::{
+    Calendar, DateFormat, DateStyle, Fields, Form, HourCycle, Shown, ZoneForm, ZoneShown, hour_cycle,
+};
 pub use decimal::{Decimal, MAX_EXPONENT, RoundingMode};
 pub use error::{DataError, TagError};
 pub use language::{Language, Locale};

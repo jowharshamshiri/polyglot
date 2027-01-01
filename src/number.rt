@@ -217,7 +217,7 @@ impl<'a> NumberFormat<'a> {
             locale: locale.clone(),
             shared,
             system: String::from("latn"),
-            digits: digits_of("0123456789"),
+            digits: digits_in("0123456789"),
             style: Style::Plain,
             notation: Notation::Standard,
             sign: SignDisplay::Auto,
@@ -230,7 +230,7 @@ impl<'a> NumberFormat<'a> {
     /// The same with another numbering system. One that is not in `Shared::numbering_systems` changes nothing.
     pub fn numbering_system(mut self, system: &str) -> NumberFormat<'a> {
         if let Some(digits) = self.shared.digits(system) {
-            self.digits = digits_of(digits);
+            self.digits = digits_in(digits);
             self.system = String::from(system);
         }
         self
@@ -755,7 +755,7 @@ impl<'a> NumberFormat<'a> {
 }
 
 /// The digits of a numbering system, each a text.
-fn digits_of(text: &str) -> Vec<String> {
+pub(crate) fn digits_in(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for c in text.chars() {
         out.push(c.to_string());

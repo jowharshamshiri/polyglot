@@ -56,6 +56,14 @@ impl<'a> Locale<'a> {
         self.get(&["numbering"]).unwrap_or("latn")
     }
 
+    /// The language alone, as `en`.
+    pub(crate) fn language(&self) -> &str {
+        match self.name.split_once('-') {
+            Some((own, _)) => own,
+            None => &self.name,
+        }
+    }
+
     /// Whether it is this language, in any place.
     pub(crate) fn is_of(&self, language: &str) -> bool {
         match self.name.split_once('-') {

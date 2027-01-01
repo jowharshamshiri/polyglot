@@ -1,0 +1,113 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The names of time zones.
+
+use crate::date::ZoneShown;
+use crate::language::Locale;
+use crate::number::Width;
+use crate::shared::{Shared, join};
+
+/// The offset from UTC, as `GMT+1` or `GMT+01:00`.
+pub fn offset(locale: &Locale<'_>, seconds: i32, width: Width) -> String {
+    let format = locale.get(&["zone/offset"]).unwrap_or("GMT{0}");
+    let hours = locale.get(&["zone/offset-hours"]).unwrap_or("+HH:mm;-HH:mm");
+    let (ahead, behind) = hours.split_once(';').unwrap_or((hours, hours));
+    let pattern = if seconds >= 0 { ahead } else { behind };
+    let size = seconds.unsigned_abs();
+    let (hour, minute, second) = (size / 3600, size / 60 % 60, size % 60);
+    // What stands before the hours, between them and the minutes, and after.
+    let (before, rest) = pattern.split_once('H').unwrap_or(("+", ":mm"));
+    let (between, after) = rest.trim_start_matches('H').split_once("mm").unwrap_or((":", ""));
+    let mut out = String::from(before);
+    if width == Width::Long && hour < 10 {
+        out.push('0');
+    }
+    out.push_str(&hour.to_string());
+    // Hours alone end the text.
+    if width == Width::Long || minute > 0 || second > 0 {
+        out.push_str(between);
+        push_two(&mut out, minute);
+        if second > 0 {
+            out.push_str(between);
+            push_two(&mut out, second);
+        }
+        out.push_str(after);
+    }
+    format.replace("{0}", &out)
+}
+
+fn push_two(out: &mut String, value: u32) {
+    if value < 10 {
+        out.push('0');
+    }
+    out.push_str(&value.to_string());
+}
+
+/// The name that CLDR has for a zone, which can have several in IANA's database.
+fn known<'s>(shared: &'s Shared, zone: &'s str) -> &'s str {
+    shared.text(&join(&["zone-of/", zone])).unwrap_or(zone)
+}
+
+/// The group of zones with one named time that a zone was in at a moment, as `Europe_Central`.
+fn group<'s>(shared: &'s Shared, zone: &str, minute: i64) -> Option<&'s str> {
+    for entry in shared.text(&join(&["metazone/", zone]))?.split(';') {
+        let (name, times) = entry.split_once(' ')?;
+        let (from, to) = times.split_once(' ')?;
+        let is_from = match from.parse::<i64>() {
+            Ok(from) => from <= minute,
+            Err(_) => true,
+        };
+        let is_to = match to.parse::<i64>() {
+            Ok(to) => minute < to,
+            Err(_) => true,
+        };
+        if is_from && is_to {
+            return Some(name);
+        }
+    }
+    None
+}
+
+fn named<'a>(locale: &Locale<'a>, shared: &Shared, zone: &ZoneShown<'_>, width: Width, kind: &str) -> Option<&'a str> {
+    let name = known(shared, zone.name);
+    let end = join(&["/", width.key(), "/", kind]);
+    let own = locale.get(&["zone/", name, &end]);
+    if own.is_some() {
+        return own;
+    }
+    locale.get(&["zone/", group(shared, name, zone.minute)?, &end])
+}
+
+/// The name of the time that clocks show, as `Central European Summer Time`, or else the offset.
+pub fn specific(locale: &Locale<'_>, shared: &Shared, zone: &ZoneShown<'_>, width: Width) -> String {
+    let kind = if zone.is_summer { "daylight" } else { "standard" };
+    match named(locale, shared, zone, width, kind) {
+        Some(name) => String::from(name),
+        None => offset(locale, zone.offset, width),
+    }
+}
+
+/// The name of the zone's time in summer and winter, as `Central European Time`, or else of its place, as `Germany Time`.
+pub fn generic(locale: &Locale<'_>, shared: &Shared, zone: &ZoneShown<'_>, width: Width) -> String {
+    if zone.name.is_empty() {
+        return offset(locale, zone.offset, width);
+    }
+    let name = known(shared, zone.name);
+    let width_key = width.key();
+    if let Some(group) = group(shared, name, zone.minute) {
+        let start = join(&["zone/", group, "/", width_key]);
+        let standard = if zone.has_summer { None } else { locale.get(&[&start, "/standard"]) };
+        if let Some(text) = standard.or(locale.get(&[&start, "/generic"])) {
+            return String::from(text);
+        }
+    }
+    if !name.contains('/') || name.starts_with("Etc/") {
+        return offset(locale, zone.offset, width);
+    }
+    let place = match locale.get(&["zone/", name, "/city"]) {
+        Some(city) => String::from(city),
+        None => name.rsplit('/').next().unwrap_or(name).replace("_", " "),
+    };
+    locale.get(&["zone/region"]).unwrap_or("{0}").replace("{0}", &place)
+}
