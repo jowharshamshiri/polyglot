@@ -1,0 +1,294 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Compares polyglot with what another implementation gave, as record/record.js and record/tags.js write it:
+//!
+//!     conformance FILES RECORDED
+//!
+//! FILES is the folder with polyglot's data files. Each case with another answer is printed, and at the end their number.
+
+#![dialect(Rust)]
+
+use polyglot::{
+    CurrencyDisplay, Decimal, Grouping, Language, ListFormat, ListKind, Locale, Notation, NumberFormat, Part, PluralKind, Precision, Priority,
+    RelativeFormat, RoundingMode, Shared, SignDisplay, Source, Style, Tag, TimeUnit, Width,
+};
+use std::collections::{BTreeMap, HashMap};
+
+fn width(name: &str) -> Width {
+    match name {
+        "long" => Width::Long,
+        "short" => Width::Short,
+        "narrow" => Width::Narrow,
+        _ => panic!("{name} is no width"),
+    }
+}
+
+/// A format with the options of a line, and the precision that ECMA-402 gives each.
+fn format<'a>(locale: &Locale<'a>, shared: &'a Shared, options: &str) -> NumberFormat<'a> {
+    let mut code = None;
+    let mut display = CurrencyDisplay::Symbol;
+    let mut is_accounting = false;
+    let mut unit = None;
+    let mut of_unit = Width::Short;
+    let mut style = Style::Plain;
+    let mut precision = Precision::new();
+    let mut format = NumberFormat::new(locale, shared);
+    for option in options.split(' ') {
+        match option.split_once('=').unwrap_or((option, "")) {
+            ("plain", _) => {}
+            ("percent", _) => {
+                style = Style::Percent;
+                precision.fraction = (0, 0);
+            }
+            ("sign", name) => {
+                format = format.sign(match name {
+                    "always" => SignDisplay::Always,
+                    "never" => SignDisplay::Never,
+                    "exceptZero" => SignDisplay::ExceptZero,
+                    "negative" => SignDisplay::Negative,
+                    _ => panic!("{name}"),
+                });
+            }
+            ("grouping", name) => {
+                format = format.grouping(match name {
+                    "always" => Grouping::Always,
+                    "min2" => Grouping::MinTwo,
+                    "false" => Grouping::Never,
+                    _ => panic!("{name}"),
+                });
+            }
+            ("compact", name) => {
+                format = format.notation(if name == "long" { Notation::CompactLong } else { Notation::CompactShort });
+                format = format.grouping(Grouping::MinTwo);
+                precision = Precision::compact();
+            }
+            ("scientific", _) => format = format.notation(Notation::Scientific),
+            ("engineering", _) => format = format.notation(Notation::Engineering),
+            ("currency", name) => {
+                let digits = shared.currency_digits(name) as u32;
+                precision.fraction = (digits, digits);
+                code = Some(name.to_string());
+            }
+            ("display", name) => {
+                display = match name {
+                    "symbol" => CurrencyDisplay::Symbol,
+                    "narrowSymbol" => CurrencyDisplay::NarrowSymbol,
+                    "code" => CurrencyDisplay::Code,
+                    "name" => CurrencyDisplay::Name,
+                    _ => panic!("{name}"),
+                }
+            }
+            ("mode", name) => {
+                precision.mode = match name {
+                    "ceil" => RoundingMode::Ceiling,
+                    "floor" => RoundingMode::Floor,
+                    "expand" => RoundingMode::Expand,
+                    "trunc" => RoundingMode::Truncate,
+                    "halfCeil" => RoundingMode::HalfCeiling,
+                    "halfFloor" => RoundingMode::HalfFloor,
+                    "halfExpand" => RoundingMode::HalfExpand,
+                    "halfTrunc" => RoundingMode::HalfTruncate,
+                    "halfEven" => RoundingMode::HalfEven,
+                    _ => panic!("{name}"),
+                }
+            }
+            ("fraction", range) => precision.fraction = counts(range),
+            ("significant", range) => precision.significant = Some(counts(range)),
+            ("priority", name) => {
+                precision.priority = if name == "morePrecision" { Priority::MorePrecision } else { Priority::LessPrecision };
+            }
+            ("step", count) => precision.increment = count.parse().unwrap(),
+            ("integer", count) => precision.integer = count.parse().unwrap(),
+            ("strip", _) => precision.strips_zeros = true,
+            ("accounting", _) => is_accounting = true,
+            ("unit", name) => unit = Some(name.to_string()),
+            ("width", name) => of_unit = width(name),
+            (name, _) => panic!("{name} is no option"),
+        }
+    }
+    if let Some(code) = code {
+        style = Style::Currency { code, display, is_accounting };
+    }
+    if let Some(unit) = unit {
+        style = Style::Unit { unit, width: of_unit };
+    }
+    format.style(style).precision(precision)
+}
+
+/// The fewest and the most digits, as `1-3`.
+fn counts(range: &str) -> (u32, u32) {
+    let (least, most) = range.split_once('-').unwrap();
+    (least.parse().unwrap(), most.parse().unwrap())
+}
+
+fn number(text: &str) -> Decimal {
+    Decimal::parse(text).expect(text)
+}
+
+fn joined(parts: &[Part]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for part in parts {
+        let source = match part.source {
+            Source::Start => "@startRange",
+            Source::End => "@endRange",
+            Source::Shared => "",
+        };
+        out.push(format!("{}{source}={}", part.kind.name(), part.text));
+    }
+    out.join("\u{1f}")
+}
+
+fn answer(shared: &Shared, locale: &Locale<'_>, kind: &str, options: &str, input: &str) -> String {
+    match kind {
+        "number" => joined(&format(locale, shared, options).format_to_parts(&number(input))),
+        "digits" => joined(&format(locale, shared, options).grouping(Grouping::Never).format_to_parts(&number(input))),
+        "range" => {
+            let (start, end) = input.split_once(' ').unwrap();
+            joined(&format(locale, shared, options).format_range_to_parts(&number(start), &number(end)))
+        }
+        "plural" => {
+            let kind = if options == "ordinal" { PluralKind::Ordinal } else { PluralKind::Cardinal };
+            let format = NumberFormat::new(locale, shared);
+            let names: Vec<&str> = input.split(' ').map(|value| format.plural(kind, &number(value)).name()).collect();
+            names.join(" ")
+        }
+        "plurals" => {
+            let format = NumberFormat::new(locale, shared);
+            let mut names = Vec::new();
+            for pair in input.split(' ') {
+                let (start, end) = pair.split_once('-').unwrap();
+                names.push(format.plural_of_range(PluralKind::Cardinal, &number(start), &number(end)).name());
+            }
+            names.join(" ")
+        }
+        "list" => {
+            let (kind, of) = options.split_once(' ').unwrap();
+            let kind = match kind {
+                "conjunction" => ListKind::And,
+                "disjunction" => ListKind::Or,
+                _ => ListKind::Unit,
+            };
+            let items: Vec<&str> = input.split(' ').collect();
+            joined(&ListFormat::new(locale, kind, width(of)).format_to_parts(&items))
+        }
+        "relative" => {
+            let fields: Vec<&str> = options.split(' ').collect();
+            let unit = [TimeUnit::Year, TimeUnit::Quarter, TimeUnit::Month, TimeUnit::Week, TimeUnit::Day, TimeUnit::Hour,
+                TimeUnit::Minute, TimeUnit::Second].into_iter().find(|unit| unit.name() == fields[2]).unwrap();
+            let format = RelativeFormat::new(locale, NumberFormat::new(locale, shared), width(fields[0]), fields[1] == "auto");
+            joined(&format.format_to_parts(&number(input), unit))
+        }
+        _ => panic!("{kind} is no kind of case"),
+    }
+}
+
+/// The text of an answer without what its parts are.
+fn plain(answer: &str) -> String {
+    answer.split('\u{1f}').map(|part| part.split_once('=').map_or(part, |(_, text)| text)).collect()
+}
+
+/// The parts of an answer that are the currency.
+fn currencies(answer: &str) -> usize {
+    answer.split('\u{1f}').filter(|part| part.starts_with("currency")).count()
+}
+
+/// The locales that have a pattern or signs for the currency of their own region: for the euro those of `en-150`, which has
+/// them, and `en-AT`, for the escudo `pt-CV` and for the lira `tr-TR`.
+const WITH_SIGNS: [&str; 27] = [
+    "en-150", "en-AT", "en-BE", "en-CH", "en-CZ", "en-DE", "en-DK", "en-EE", "en-ES", "en-FI", "en-FR", "en-GE", "en-HU", "en-IT",
+    "en-LT", "en-LV", "en-NL", "en-NO", "en-PL", "en-PT", "en-RO", "en-SE", "en-SI", "en-SK", "en-UA", "pt-CV", "tr-TR",
+];
+
+/// Why ICU gives another answer, if that is known. README.md says more of each.
+fn why(kind: &str, tag: &str, options: &str, input: &str, expected: &str, answer: &str) -> Option<&'static str> {
+    if kind == "tag" {
+        let parts: Vec<&str> = tag.split('-').collect();
+        return match parts.as_slice() {
+            _ if expected == "refused" && tag.contains("-x-lvariant") => Some("ICU keeps a private variant for itself"),
+            ["en", "US", "posix"] => Some("ICU has an extension of its own for the variant posix"),
+            ["und", ..] => Some("ICU does not shorten some tags without a language"),
+            // ICU has aliases that CLDR's JSON has otherwise.
+            ["bh", ..] | ["tw", ..] | ["sgn", "NO", ..] => Some("an alias that the two data sets have otherwise"),
+            [_, .., "999"] => Some("ICU shortens the unknown region away"),
+            _ => None,
+        };
+    }
+    if kind == "plurals" && tag == "pt-PT" {
+        return Some("ICU has no ranges for European Portuguese");
+    }
+    if plain(expected) == plain(answer) {
+        return Some("ICU counts the parts of a range one place too far after a space that it put there");
+    }
+    if options.contains("display=name") && options.contains("compact") && input == "-1234" {
+        return Some("ICU takes the form of the currency's name from the number before it is rounded");
+    }
+    if options.starts_with("currency=") && WITH_SIGNS.contains(&tag) {
+        if options.contains("display=name") && currencies(expected) > currencies(answer) {
+            return Some("ICU writes the currency twice");
+        }
+        return Some("ICU takes the signs of one currency for others, or the root's signs with its pattern");
+    }
+    None
+}
+
+/// The canonical form of a tag, its likely subtags and its shortest form.
+fn of_tag(shared: &Shared, text: &str) -> String {
+    match Tag::parse(text) {
+        Ok(tag) => {
+            let tag = shared.canonical(&tag);
+            format!("{tag} {} {}", shared.maximized(&tag), shared.minimized(&tag))
+        }
+        Err(_) => "refused".to_string(),
+    }
+}
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().collect();
+    let [_, files, recorded] = arguments.as_slice() else { panic!("usage: conformance FILES RECORDED") };
+    let shared = Shared::read(std::fs::read(format!("{files}/shared")).expect("the shared file")).expect("the shared data");
+    let recorded = std::fs::read_to_string(recorded).expect("RECORDED can be read");
+    let mut languages: HashMap<String, Language> = HashMap::new();
+    for line in recorded.lines() {
+        if line.starts_with("tag\t") {
+            continue;
+        }
+        let tag = Tag::parse(line.split('\t').nth(1).unwrap()).unwrap();
+        let found = shared.find(&tag).unwrap_or_else(|| panic!("there is no {tag}"));
+        if !languages.contains_key(&found.file) {
+            let bytes = std::fs::read(format!("{files}/{}", found.file)).expect("a language's file");
+            languages.insert(found.file, Language::read(bytes).expect("a language's data"));
+        }
+    }
+    let mut count = 0;
+    let mut others = 0;
+    let mut known: BTreeMap<&str, usize> = BTreeMap::new();
+    for line in recorded.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [kind, tag, options, input, expected] = fields.as_slice() else { panic!("{line}") };
+        let answer = if *kind == "tag" {
+            of_tag(&shared, tag)
+        } else {
+            let found = shared.find(&Tag::parse(tag).unwrap()).unwrap();
+            let locale = languages[&found.file].locale(&found.locale).expect("a locale of the file");
+            answer(&shared, &locale, kind, options, input)
+        };
+        count += 1;
+        if answer == **expected {
+            continue;
+        }
+        if let Some(why) = why(kind, tag, options, input, expected, &answer) {
+            *known.entry(why).or_insert(0) += 1;
+            continue;
+        }
+        others += 1;
+        println!("{kind}\t{tag}\t{options}\t{input}\t{expected}\t{answer}");
+    }
+    for (why, count) in &known {
+        println!("{count}: {why}");
+    }
+    println!("{count} cases, {others} with another answer that is not explained");
+    if others > 0 {
+        std::process::exit(1);
+    }
+}

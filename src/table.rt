@@ -1,0 +1,190 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The form of a data file: texts by their keys.
+//!
+//! | Bytes | What they are |
+//! |---|---|
+//! | 4 | `PGT1` |
+//! | 4 | How many blocks of entries there are |
+//! | 4 | Where the texts begin |
+//! | 4 a block | Where the block begins |
+//! | the blocks | The entries, in the order of their keys' bytes, 16 to a block but for the last |
+//! | the texts | Each as the 2 bytes of its length, and itself in UTF-8 |
+//!
+//! An entry is how many bytes its key shares with the key before it in the block (1 byte), how many more it has (1), these,
+//! and where its text lies, counted from the first text (3). Every number has its lowest byte first. Every read is checked,
+//! so a damaged file gives no text, or a wrong one, and nothing worse.
+
+use std::collections::HashMap;
+
+use crate::error::DataError;
+
+/// What a data file begins with.
+const MAGIC: &[u8] = b"PGT1";
+
+/// Entries in a block.
+const BLOCK: usize = 16;
+
+/// Where the places of the blocks begin.
+const PLACES: usize = 12;
+
+#[derive(Drop)]
+pub struct Table {
+    bytes: Vec<u8>,
+    blocks: usize,
+    texts: usize,
+}
+
+/// Writes a data file with these texts, which have to stand in the order of their keys. None if they do not, if a key is
+/// longer than 255 bytes or a text longer than 65,535, or if the texts are too many for places of 3 bytes.
+pub fn write(entries: &[(&str, &str)]) -> Option<Vec<u8>> {
+    let mut places: HashMap<&str, usize> = HashMap::new();
+    let mut texts: Vec<u8> = Vec::new();
+    let mut blocks: Vec<usize> = Vec::new();
+    let mut body: Vec<u8> = Vec::new();
+    let mut in_block = BLOCK;
+    let mut last: &str = "";
+    for &(key, text) in entries {
+        if key <= last {
+            return None;
+        }
+        let mut shared = 0;
+        if in_block >= BLOCK {
+            blocks.push(body.len());
+            in_block = 0;
+        } else {
+            shared = common(last.as_bytes(), key.as_bytes());
+        }
+        in_block = in_block.saturating_add(1);
+        last = key;
+        let place = match places.get(text) {
+            Some(&place) => place,
+            None => {
+                let place = texts.len();
+                push_number(&mut texts, text.len(), 2)?;
+                texts.extend_from_slice(text.as_bytes());
+                places.insert(text, place);
+                place
+            }
+        };
+        let rest = key.as_bytes().get(shared..)?;
+        push_number(&mut body, shared, 1)?;
+        push_number(&mut body, rest.len(), 1)?;
+        body.extend_from_slice(rest);
+        push_number(&mut body, place, 3)?;
+    }
+    let first = blocks.len().checked_mul(4)?.checked_add(PLACES)?;
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(MAGIC);
+    push_number(&mut out, blocks.len(), 4)?;
+    push_number(&mut out, first.checked_add(body.len())?, 4)?;
+    for &block in blocks.as_slice() {
+        push_number(&mut out, first.checked_add(block)?, 4)?;
+    }
+    out.extend_from_slice(&body);
+    out.extend_from_slice(&texts);
+    Some(out)
+}
+
+/// How many bytes two keys begin with alike.
+fn common(a: &[u8], b: &[u8]) -> usize {
+    let mut count: usize = 0;
+    for &byte in a {
+        if b.get(count) != Some(&byte) {
+            return count;
+        }
+        count = count.saturating_add(1);
+    }
+    count
+}
+
+/// Appends a number as `count` bytes, or None if it needs more.
+fn push_number(out: &mut Vec<u8>, value: usize, count: usize) -> Option<()> {
+    let mut rest = value;
+    for _ in 0..count {
+        out.push((rest % 256) as u8);
+        rest /= 256;
+    }
+    if rest == 0 { Some(()) } else { None }
+}
+
+/// The number of `count` bytes, at most 4, at a place.
+fn number(bytes: &[u8], at: usize, count: usize) -> Option<usize> {
+    let mut value: usize = 0;
+    let mut scale: usize = 1;
+    for &byte in bytes.get(at..at.checked_add(count)?)? {
+        value = value.wrapping_add((byte as usize).wrapping_mul(scale));
+        scale = scale.wrapping_mul(256);
+    }
+    Some(value)
+}
+
+impl Table {
+    /// Takes a file, whose head has to be that of a data file.
+    pub fn read(bytes: Vec<u8>) -> Result<Table, DataError> {
+        if !bytes.as_slice().starts_with(MAGIC) {
+            return Err(DataError::NotAFile);
+        }
+        let blocks = number(&bytes, 4, 4).ok_or(DataError::Damaged)?;
+        let texts = number(&bytes, 8, 4).ok_or(DataError::Damaged)?;
+        if texts > bytes.len() || blocks > texts / 4 {
+            return Err(DataError::Damaged);
+        }
+        Ok(Table { bytes, blocks, texts })
+    }
+
+    /// The text at a place counted from the first text.
+    fn text(&self, at: usize) -> Option<&str> {
+        let start = self.texts.checked_add(at)?;
+        let length = number(&self.bytes, start, 2)?;
+        let first = start.checked_add(2)?;
+        std::str::from_utf8(self.bytes.get(first..first.checked_add(length)?)?).ok()
+    }
+
+    /// Where a block begins.
+    fn block(&self, index: usize) -> Option<usize> {
+        number(&self.bytes, index.checked_mul(4)?.checked_add(PLACES)?, 4)
+    }
+
+    /// Whether the first key of a block is after `key`. A block's first key shares nothing.
+    fn begins_after(&self, index: usize, key: &[u8]) -> Option<bool> {
+        let at = self.block(index)?;
+        let length = number(&self.bytes, at.checked_add(1)?, 1)?;
+        let first = at.checked_add(2)?;
+        Some(self.bytes.get(first..first.checked_add(length)?)? > key)
+    }
+
+    /// The text of a key.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        let key = key.as_bytes();
+        let mut low = 0;
+        let mut high = self.blocks;
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if self.begins_after(middle, key)? {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        let mut at = self.block(low.checked_sub(1)?)?;
+        let mut last: Vec<u8> = Vec::new();
+        for _ in 0..BLOCK {
+            if at >= self.texts {
+                return None;
+            }
+            let shared = number(&self.bytes, at, 1)?;
+            let length = number(&self.bytes, at.checked_add(1)?, 1)?;
+            let first = at.checked_add(2)?;
+            let end = first.checked_add(length)?;
+            last.truncate(shared);
+            last.extend_from_slice(self.bytes.get(first..end)?);
+            if last.as_slice() == key {
+                return self.text(number(&self.bytes, end, 3)?);
+            }
+            at = end.checked_add(3)?;
+        }
+        None
+    }
+}

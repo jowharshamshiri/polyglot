@@ -1,0 +1,222 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Plural rules (UTS #35, Language Plural Rules).
+
+use crate::decimal::{Decimal, Kind, remainder};
+use crate::language::Locale;
+
+/// The form of a word that goes with a number. Each language has its own numbers for some of them, and `Other` always.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plural {
+    Zero,
+    One,
+    Two,
+    Few,
+    Many,
+    Other,
+}
+
+/// What is counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluralKind {
+    /// How many: 1 day, 2 days.
+    Cardinal,
+    /// Which one: 1st, 2nd.
+    Ordinal,
+}
+
+/// Each, in the order that rules are tried.
+pub(crate) const ALL: [Plural; 6] = [Plural::Zero, Plural::One, Plural::Two, Plural::Few, Plural::Many, Plural::Other];
+
+impl Plural {
+    /// Its name in CLDR: `zero`, `one`, `two`, `few`, `many` or `other`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Plural::Zero => "zero",
+            Plural::One => "one",
+            Plural::Two => "two",
+            Plural::Few => "few",
+            Plural::Many => "many",
+            Plural::Other => "other",
+        }
+    }
+
+    fn named(name: &str) -> Plural {
+        for plural in ALL {
+            if plural.name() == name {
+                return plural;
+            }
+        }
+        Plural::Other
+    }
+}
+
+/// A number as it is written, which is what rules look at: `1` and `1.0` can have different forms.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Written {
+    /// The whole number before the decimal sign.
+    pub integer: Vec<u8>,
+    /// The digits after it, as many as are written.
+    pub fraction: Vec<u8>,
+    /// The power of ten that a compact form leaves out: 6 for `2 millions`.
+    pub exponent: u32,
+    /// Whether it is a number at all.
+    pub is_finite: bool,
+}
+
+impl Written {
+    /// A number with at least `fraction` digits after the decimal sign, left out by a compact form at ten to `exponent`.
+    pub fn new(number: &Decimal, fraction: u32, exponent: u32) -> Written {
+        let mut integer = Vec::new();
+        for place in (0..number.point).rev() {
+            integer.push(number.digit(place));
+        }
+        let mut after = Vec::new();
+        let places: u32 = 0i32.saturating_sub(number.last_place()).try_into().unwrap_or(0);
+        for place in 0..places.max(fraction) {
+            after.push(number.digit((-1i32).saturating_sub_unsigned(place)));
+        }
+        Written { integer, fraction: after, exponent, is_finite: number.kind == Kind::Finite }
+    }
+
+    /// The same as if nothing was left out, which the word of the compact form itself goes with: `2 millions`.
+    pub fn shortened(&self) -> Written {
+        Written { integer: self.integer.clone(), fraction: self.fraction.clone(), exponent: 0, is_finite: self.is_finite }
+    }
+
+    /// Whether it is written as a lone digit 1.
+    pub fn is_one(&self) -> bool {
+        self.fraction.is_empty() && self.integer.as_slice() == &[1]
+    }
+
+    /// The whole number that the compact form stands for.
+    fn whole(&self) -> Vec<u8> {
+        let mut out = self.integer.clone();
+        for index in 0..self.exponent {
+            out.push(self.fraction.get(index as usize).copied().unwrap_or(0));
+        }
+        out
+    }
+
+    /// The digits after the decimal sign of what the compact form stands for.
+    fn after(&self) -> &[u8] {
+        self.fraction.get(self.exponent as usize..).unwrap_or(&[])
+    }
+}
+
+/// The digits without the zeros at their end.
+fn without_zeros(digits: &[u8]) -> &[u8] {
+    let mut end: usize = 0;
+    let mut at: usize = 0;
+    for &digit in digits {
+        at = at.saturating_add(1);
+        if digit != 0 {
+            end = at;
+        }
+    }
+    digits.get(..end).unwrap_or(digits)
+}
+
+/// What digits leave when they are divided, or for no divisor, 0, their value, or the largest number if that is larger.
+fn value_of(digits: &[u8], divisor: u64) -> u64 {
+    if divisor > 0 {
+        return remainder(digits, divisor);
+    }
+    let mut value: u64 = 0;
+    for &digit in digits {
+        value = value.saturating_mul(10).saturating_add(digit as u64);
+    }
+    value
+}
+
+/// Whether all that a rule's relations between `and` say is true.
+fn holds(rule: &str, number: &Written) -> bool {
+    for relation in rule.split(" and ") {
+        if !relates(relation, number).unwrap_or(false) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether a relation is true, as `n % 10 = 2..4`. None if it is none.
+fn relates(relation: &str, number: &Written) -> Option<bool> {
+    let (left, right, is_equal) = match relation.split_once(" != ") {
+        Some((left, right)) => (left, right, false),
+        None => {
+            let (left, right) = relation.split_once(" = ")?;
+            (left, right, true)
+        }
+    };
+    let (operand, divisor) = match left.split_once(" % ") {
+        Some((operand, divisor)) => (operand, divisor.parse::<u32>().ok()? as u64),
+        None => (left, 0),
+    };
+    let after = number.after();
+    let value = match operand {
+        "n" if !without_zeros(after).is_empty() => return Some(!is_equal),
+        "n" | "i" => value_of(&number.whole(), divisor),
+        "f" => value_of(after, divisor),
+        "t" => value_of(without_zeros(after), divisor),
+        // No rule divides one of these.
+        "v" => after.len() as u64,
+        "w" => without_zeros(after).len() as u64,
+        "c" | "e" => number.exponent as u64,
+        _ => return None,
+    };
+    for range in right.split(',') {
+        let (low, high) = range.split_once("..").unwrap_or((range, range));
+        if low.parse::<u64>().ok()? <= value && value <= high.parse::<u64>().ok()? {
+            return Some(is_equal);
+        }
+    }
+    Some(!is_equal)
+}
+
+/// The form for a number as it is written.
+pub(crate) fn select(locale: &Locale<'_>, kind: PluralKind, number: &Written) -> Plural {
+    let key = if kind == PluralKind::Cardinal { "plural/cardinal" } else { "plural/ordinal" };
+    if !number.is_finite {
+        return Plural::Other;
+    }
+    // As `one:i = 1 and v = 0;few:n % 10 = 2..4`.
+    for entry in locale.get(&[key]).unwrap_or("").split(';') {
+        if let Some((name, rules)) = entry.split_once(':') {
+            for rule in rules.split(" or ") {
+                if holds(rule, number) {
+                    return Plural::named(name);
+                }
+            }
+        }
+    }
+    Plural::Other
+}
+
+/// The form for a range from a number of one form to a number of another.
+pub(crate) fn select_range(locale: &Locale<'_>, start: Plural, end: Plural) -> Plural {
+    // As `one other other;few many many`.
+    for entry in locale.get(&["plural/range"]).unwrap_or("").split(';') {
+        if let Some((first, rest)) = entry.split_once(' ') {
+            if let Some((second, name)) = rest.split_once(' ') {
+                if first == start.name() && second == end.name() {
+                    return Plural::named(name);
+                }
+            }
+        }
+    }
+    end
+}
+
+/// The forms that a language has, in the order of `Plural`.
+pub(crate) fn forms(locale: &Locale<'_>, kind: PluralKind) -> Vec<Plural> {
+    let key = if kind == PluralKind::Cardinal { "plural/cardinal" } else { "plural/ordinal" };
+    let mut out = Vec::new();
+    for entry in locale.get(&[key]).unwrap_or("").split(';') {
+        if let Some((name, _)) = entry.split_once(':') {
+            out.push(Plural::named(name));
+        }
+    }
+    out.push(Plural::Other);
+    out
+}

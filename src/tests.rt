@@ -1,0 +1,552 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Tests on a few texts, in the form of a data file. Those of the English, Spanish, Hebrew, Czech and Persian ones that are
+//! language are CLDR's. conformance/ has the tests on whole languages.
+
+use crate::{
+    CurrencyDisplay, DataError, Decimal, Grouping, Language, ListFormat, ListKind, Notation, NumberFormat, Plural, PluralKind,
+    Precision, Priority, RelativeFormat, RoundingMode, Shared, SignDisplay, Source, Style, Table, Tag, TagError, TimeUnit, Width, write,
+};
+
+const SHARED: &str = "alias/language/hy-arevmda=hyw
+alias/language/sgn-gr=gss
+alias/language/sh=sr-Latn
+alias/language/und-aaland=und-AX
+alias/language/und-hepburn-heploc=und-alalc97
+alias/region/SU=RU AM UA
+alias/script/Qaai=Zinh
+alias/variant/polytoni=polyton
+currencies=EUR USD
+currency/JPY=0
+digits=arabext latn
+digits/arabext=۰۱۲۳۴۵۶۷۸۹
+digits/latn=0123456789
+likely/en=en-Latn-US
+likely/fa=fa-Arab-IR
+likely/hy=hy-Armn-AM
+likely/und=en-Latn-US
+likely/und-Arab=ar-Arab-EG
+likely/zh=zh-Hans-CN
+likely/zh-Hant=zh-Hant-TW
+likely/zh-TW=zh-Hant-TW
+symbol/arabext/group=٬
+symbol/arabext/minusSign=\u{200e}-\u{200e}
+tag/en=en en
+tag/en-GB=en en-GB
+tag/en-US=en en
+tags=en en-GB en-US
+value/ca/islamicc=islamic-civil
+value/kb/yes=true
+version=49.0.0";
+
+const LANGUAGE: &str = "cs|=cs|
+cs|compact/latn/long/3/few=0 tisíce
+cs|compact/latn/long/3/many=0 tisíce
+cs|compact/latn/long/3/other=0 tisíc
+cs|currency/USD/many=amerického dolaru
+cs|currency/USD/other=amerických dolarů
+cs|plural/cardinal=one:i = 1 and v = 0;few:i = 2..4 and v = 0;many:v != 0
+cs|symbol/latn/decimal=,
+en-GB|=en-GB| en|
+en-GB|currency/USD/symbol=US$
+en|=en|
+en|compact/latn/currency/3/other=¤0K
+en|compact/latn/long/3/1=thousand
+en|compact/latn/long/3/other=0 thousand
+en|compact/latn/long/6/other=0 million
+en|compact/latn/short/3/other=0K
+en|compact/latn/short/4/other=00K
+en|compact/latn/short/5/other=000K
+en|compact/latn/short/6/other=0M
+en|currency/CHF/pattern=#,##0.00¤
+en|currency/USD/narrow=$
+en|currency/USD/one=US dollar
+en|currency/USD/other=US dollars
+en|currency/USD/symbol=$
+en|grouping=1
+en|list/and/long/end={0}, and {1}
+en|list/and/long/middle={0}, {1}
+en|list/and/long/start={0}; {1}
+en|list/and/long/two={0} and {1}
+en|pattern/latn/accounting=¤#,##0.00;(¤#,##0.00)
+en|pattern/latn/currency=¤#,##0.00
+en|pattern/latn/currency-space=\u{a0}
+en|pattern/latn/decimal=#,##0.###
+en|pattern/latn/percent=#,##0%
+en|pattern/latn/range={0}–{1}
+en|plural/cardinal=one:i = 1 and v = 0
+en|plural/ordinal=one:n % 10 = 1 and n % 100 != 11;two:n % 10 = 2 and n % 100 != 12;few:n % 10 = 3 and n % 100 != 13
+en|plural/range=one other other;other one other
+en|relative/long/day/-1=yesterday
+en|relative/long/day/0=today
+en|relative/long/day/future/one=in {0} day
+en|relative/long/day/future/other=in {0} days
+en|relative/long/day/past/one={0} day ago
+en|relative/long/day/past/other={0} days ago
+en|symbol/latn/approximatelySign=~
+en|symbol/latn/decimal=.
+en|symbol/latn/exponential=E
+en|symbol/latn/group=,
+en|symbol/latn/infinity=∞
+en|symbol/latn/minusSign=-
+en|symbol/latn/nan=NaN
+en|symbol/latn/percentSign=%
+en|symbol/latn/plusSign=+
+en|unit/long/hour/one={0} hour
+en|unit/long/kilometer/one={0} kilometer
+en|unit/long/kilometer/other={0} kilometers
+en|unit/long/per={0} per {1}
+en|unit/long/second/per={0} per second
+en|unit/short/kilometer/other={0} km
+es|=es|
+es|list/and/long/two={0} y {1}
+es|list/or/long/two={0} o {1}
+es|pattern/latn/decimal=#,##0.###
+es|grouping=2
+es|symbol/latn/decimal=,
+es|symbol/latn/group=.
+fa|=fa|
+fa|numbering=arabext
+fa|pattern/arabext/decimal=#,##,##0.###
+fa|symbol/arabext/decimal=٫
+fa|symbol/latn/plusSign=\u{200e}+
+he|=he|
+he|list/and/long/two={0} ו{1}";
+
+/// A data file with the lines `key=text`, in the order of their keys.
+#[partial]
+fn file(lines: &str) -> Vec<u8> {
+    let mut entries: Vec<(&str, &str)> = Vec::new();
+    for line in lines.lines() {
+        entries.push(line.split_once('=').unwrap());
+    }
+    entries.sort();
+    write(&entries).unwrap()
+}
+
+#[partial]
+fn shared() -> Shared {
+    Shared::read(file(SHARED)).unwrap()
+}
+
+#[partial]
+fn language() -> Language {
+    Language::read(file(LANGUAGE)).unwrap()
+}
+
+#[partial]
+fn number(text: &str) -> Decimal {
+    Decimal::parse(text).unwrap()
+}
+
+/// The parts as `kind=text`, with `<` or `>` for the start or the end of a range.
+#[partial]
+fn told(parts: &[crate::Part]) -> String {
+    let mut out = String::new();
+    for part in parts {
+        if !out.is_empty() {
+            out.push('|');
+        }
+        out.push_str(match part.source {
+            Source::Start => "<",
+            Source::End => ">",
+            Source::Shared => "",
+        });
+        out.push_str(part.kind.name());
+        out.push('=');
+        out.push_str(&part.text);
+    }
+    out
+}
+
+#[partial]
+fn tag(text: &str) -> Tag {
+    Tag::parse(text).unwrap()
+}
+
+#[partial]
+fn canonical(text: &str) -> String {
+    shared().canonical(&tag(text)).text()
+}
+
+#[partial]
+fn currency(code: &str, display: CurrencyDisplay, is_accounting: bool) -> Style {
+    Style::Currency { code: String::from(code), display, is_accounting }
+}
+
+#[partial]
+fn unit(name: &str, width: Width) -> Style {
+    Style::Unit { unit: String::from(name), width }
+}
+
+#[partial]
+fn fixed(digits: u32) -> Precision {
+    Precision { fraction: (digits, digits), ..Precision::new() }
+}
+
+#[test]
+#[partial]
+fn a_file_gives_each_of_its_texts() {
+    let mut keys: Vec<String> = Vec::new();
+    for index in 0..100 {
+        keys.push(format!("key/{index}"));
+    }
+    keys.sort();
+    let mut entries: Vec<(&str, &str)> = Vec::new();
+    for key in &keys {
+        entries.push((key, if key.ends_with('7') { "the same" } else { key }));
+    }
+    let table = Table::read(write(&entries).unwrap()).unwrap();
+    for &(key, text) in &entries {
+        assert!(table.get(key) == Some(text));
+    }
+    assert!(table.get("key/100").is_none() && table.get("a").is_none() && table.get("z").is_none() && table.get("").is_none());
+}
+
+#[test]
+#[partial]
+fn a_file_is_written_only_from_keys_in_order() {
+    assert!(write(&[("a", "1"), ("b", "2")]).is_some());
+    assert!(write(&[("b", "1"), ("a", "2")]).is_none());
+    assert!(write(&[("a", "1"), ("a", "2")]).is_none());
+    let long = "k".repeat(256);
+    assert!(write(&[(&long, "1")]).is_none() && write(&[(&"k".repeat(255), "1")]).is_some());
+    let text = "t".repeat(65_536);
+    assert!(write(&[("a", &text)]).is_none() && write(&[("a", &"t".repeat(65_535))]).is_some());
+}
+
+#[test]
+#[partial]
+fn a_damaged_file_is_refused_or_gives_no_text() {
+    assert!(matches!(Table::read(Vec::new()), Err(DataError::NotAFile)));
+    assert!(matches!(Table::read(b"PGT2aaaaaaaa".to_vec()), Err(DataError::NotAFile)));
+    assert!(matches!(Table::read(b"PGT1".to_vec()), Err(DataError::Damaged)));
+    assert!(matches!(Shared::read(file("a=b")), Err(DataError::Damaged)));
+    let whole = file(SHARED);
+    for end in 0..whole.len() {
+        if let Ok(table) = Table::read(whole[..end].to_vec()) {
+            // The last text is the one that is cut.
+            assert!(table.get("version") != Some("49.0.0"));
+        }
+    }
+}
+
+#[test]
+#[partial]
+fn a_tag_is_put_in_regular_case_and_order() {
+    assert!(tag("EN-latn-us").text() == "en-Latn-US");
+    assert!(tag("sl-rozaj-BISKE-1994").text() == "sl-1994-biske-rozaj");
+    assert!(tag("en-u-nu-thai-foo").text() == "en-u-nu-thai-foo");
+    assert!(tag("en-x-A-b").text() == "en-x-a-b");
+    assert!(tag("en-u-kn-true-foo").text() == "en-u-kn-true-foo");
+    assert!(tag("en-u-kn-true").text() == "en-u-kn");
+    assert!(tag("en-u-nu-latn-ca-buddhist").text() == "en-u-ca-buddhist-nu-latn");
+    assert!(tag("en-u-zzz-abc-ca-buddhist").text() == "en-u-abc-zzz-ca-buddhist");
+    assert!(tag("en-u-ca-gregory-ca-buddhist").text() == "en-u-ca-gregory");
+    assert!(tag("en-u-nu-latn-b-foo-1-bar").text() == "en-1-bar-b-foo-u-nu-latn");
+    assert!(tag("en-t-DE-latn-x0-foo-m0-bar").text() == "en-t-de-latn-m0-bar-x0-foo");
+    assert!(tag("en-u-nu-ab").text() == "en-u-ab-nu");
+    assert!(tag("en-t-t0-und").text() == "en-t-t0-und");
+    let parts = tag("zh-Hant-TW-1994-u-nu-hanidec-kn");
+    assert!(parts.language() == "zh" && parts.script() == Some("Hant") && parts.region() == Some("TW"));
+    assert!(parts.variants().len() == 1 && parts.keywords().len() == 2);
+    assert!(parts.keyword("nu") == Some("hanidec") && parts.keyword("kn") == Some("") && parts.keyword("ca").is_none());
+    assert!(tag("en").script().is_none() && tag("en").region().is_none());
+    assert!(parts.base().text() == "zh-Hant-TW-1994");
+}
+
+#[test]
+#[partial]
+fn what_is_no_tag_is_refused() {
+    for text in ["", "e", "en-", "-en", "en--US", "abcd", "englishes", "en-u", "en-t", "en-x", "en-a", "en-a-b", "en-u-c", "en-t-m0",
+        "en-t-m0-a", "en-US-Latn", "en-US-GB", "en-ab1", "en-u-ca-", "en_US", "en-é", "x-private", "en-x-123456789", "1a", "i-klingon",
+        "en-t-de-m0", "en-12a", "en-a1"] {
+        assert!(matches!(Tag::parse(text), Err(TagError::Malformed)), "{text}");
+    }
+    assert!(matches!(Tag::parse("de-1996-1996"), Err(TagError::DuplicateVariant)));
+    assert!(matches!(Tag::parse("en-t-de-1996-1996"), Err(TagError::DuplicateVariant)));
+    assert!(matches!(Tag::parse("en-a-bb-a-cc"), Err(TagError::DuplicateExtension)));
+    assert!(Tag::parse("en-x-a-a-u-a").is_ok());
+}
+
+#[test]
+#[partial]
+fn a_tag_can_be_changed() {
+    let first = tag("en-US-u-nu-latn");
+    assert!(first.with_keyword("NU", Some("Arab")).unwrap().text() == "en-US-u-nu-arab");
+    assert!(first.with_keyword("nu", None).unwrap().text() == "en-US");
+    assert!(first.with_keyword("kn", Some("true")).unwrap().text() == "en-US-u-kn-nu-latn");
+    assert!(first.with_keyword("n", None).is_err() && first.with_keyword("nu", Some("ab")).is_err());
+    assert!(first.with_language("FR").unwrap().text() == "fr-US-u-nu-latn" && first.with_language("f").is_err());
+    assert!(first.with_script("cyrl").unwrap().text() == "en-Cyrl-US-u-nu-latn" && first.with_script("abc").is_err());
+    assert!(first.with_region("gb").unwrap().text() == "en-GB-u-nu-latn" && first.with_region("g").is_err());
+    assert!(first.with_variants("posix-1994").unwrap().text() == "en-US-1994-posix-u-nu-latn");
+    assert!(first.with_variants("abc").is_err() && matches!(first.with_variants("posix-POSIX"), Err(TagError::DuplicateVariant)));
+}
+
+#[test]
+#[partial]
+fn old_names_give_way_to_new_ones() {
+    assert!(canonical("sh") == "sr-Latn" && canonical("sh-Cyrl") == "sr-Cyrl");
+    assert!(canonical("sgn-GR") == "gss" && canonical("sgn-FR") == "sgn-FR");
+    assert!(canonical("hy-arevmda") == "hyw" && canonical("hy-arevmda-1994") == "hyw-1994");
+    assert!(canonical("sv-aaland") == "sv-AX");
+    assert!(canonical("ja-hepburn-heploc") == "ja-alalc97");
+    assert!(canonical("el-polytoni") == "el-polyton" && canonical("en-Qaai") == "en-Zinh");
+    // The region that the language is likely of, or the first.
+    assert!(canonical("hy-SU") == "hy-AM" && canonical("en-SU") == "en-RU");
+    assert!(canonical("en-u-ca-islamicc-kb-yes") == "en-u-ca-islamic-civil-kb");
+    assert!(canonical("en-t-sh-m0-foo") == "en-t-sr-latn-m0-foo");
+}
+
+#[test]
+#[partial]
+fn likely_parts_are_added_and_removed() {
+    let shared = shared();
+    let longest = |text: &str| shared.maximized(&tag(text)).text();
+    let shortest = |text: &str| shared.minimized(&tag(text)).text();
+    assert!(longest("en") == "en-Latn-US" && longest("zh-TW") == "zh-Hant-TW" && longest("zh-Hant") == "zh-Hant-TW");
+    assert!(longest("und") == "en-Latn-US" && longest("und-Arab") == "ar-Arab-EG" && longest("fa-AF") == "fa-Arab-AF");
+    assert!(longest("en-Latn-GB") == "en-Latn-GB" && longest("xx") == "xx" && longest("en-ZZ-u-nu-latn") == "en-Latn-US-u-nu-latn");
+    assert!(shortest("en-Latn-US") == "en" && shortest("zh-Hant-TW") == "zh-TW" && shortest("zh-Hant-CN") == "zh-Hant-CN");
+    assert!(shortest("en-Latn-GB") == "en-GB" && shortest("en-Cyrl-US") == "en-Cyrl" && shortest("xx-Latn") == "xx-Latn");
+}
+
+#[test]
+#[partial]
+fn the_nearest_language_is_found() {
+    let shared = shared();
+    let name = |text: &str| shared.find(&tag(text)).map(|found| found.tag);
+    assert!(name("en-GB-u-nu-thai").unwrap() == "en-GB" && name("en-Latn-GB-1994-posix").unwrap() == "en");
+    assert!(name("fr").is_none());
+    let found = shared.find(&tag("en-US")).unwrap();
+    assert!(found.tag == "en-US" && found.file == "en" && found.locale == "en");
+    assert!(shared.tags().len() == 3 && shared.currencies().len() == 2 && shared.numbering_systems().len() == 2);
+    assert!(shared.version() == "49.0.0" && shared.digits("thai").is_none());
+    assert!(shared.currency_digits("jpy") == 0 && shared.currency_digits("USD") == 2);
+}
+
+#[test]
+#[partial]
+fn decimals_are_read_exactly() {
+    for text in ["", "-", ".", "1e", "1e+", "e5", "1.2.3", "1 ", "0x1", "inf", "1e5.0", "--1", "1e100001"] {
+        assert!(Decimal::parse(text).is_none(), "{text}");
+    }
+    assert!(number("001.500") == number("1.5") && number("15e-1") == number("+1.5") && number(".5") == number("0.5"));
+    assert!(number("-0") != number("0") && number("-0").is_zero() && number("-0").is_negative() && number("0e999999999999").is_zero());
+    assert!(Decimal::from_f64(0.1) == number("0.1") && Decimal::from_f64(-1e21) == number("-1e21"));
+    assert!(Decimal::from_f64(5e-324) == number("5e-324") && Decimal::from_f64(-0.0) == number("-0"));
+    assert!(Decimal::from_f64(f64::NAN) == number("NaN") && Decimal::from_f64(f64::NEG_INFINITY) == number("-Infinity"));
+}
+
+#[test]
+#[partial]
+fn numbers_are_rounded_as_asked() {
+    let (shared, language) = (shared(), language());
+    let format = NumberFormat::new(&language.locale("en").unwrap(), &shared).grouping(Grouping::Never);
+    let to = |precision: Precision, text: &str| format.clone().precision(precision).format(&number(text));
+    let by = |mode: RoundingMode, text: &str| to(Precision { mode, fraction: (0, 0), ..Precision::new() }, text);
+    for (mode, expected) in [
+        (RoundingMode::Ceiling, ["2", "3", "3", "-1", "-2", "-2"]),
+        (RoundingMode::Floor, ["1", "2", "2", "-2", "-3", "-3"]),
+        (RoundingMode::Expand, ["2", "3", "3", "-2", "-3", "-3"]),
+        (RoundingMode::Truncate, ["1", "2", "2", "-1", "-2", "-2"]),
+        (RoundingMode::HalfCeiling, ["2", "3", "3", "-1", "-2", "-3"]),
+        (RoundingMode::HalfFloor, ["1", "2", "3", "-2", "-3", "-3"]),
+        (RoundingMode::HalfExpand, ["2", "3", "3", "-2", "-3", "-3"]),
+        (RoundingMode::HalfTruncate, ["1", "2", "3", "-1", "-2", "-3"]),
+        (RoundingMode::HalfEven, ["2", "2", "3", "-2", "-2", "-3"]),
+    ] {
+        for (text, answer) in ["1.5", "2.5", "2.51", "-1.5", "-2.5", "-2.51"].into_iter().zip(expected) {
+            assert!(by(mode, text) == answer, "{mode:?} {text}");
+        }
+    }
+    let step = |increment: u32, text: &str| to(Precision { increment, ..fixed(2) }, text);
+    assert!(step(5, "1.025") == "1.05" && step(5, "1.02") == "1.00" && step(25, "1.13") == "1.25" && step(50, "1.74") == "1.50");
+    let significant = |least: u32, most: u32, text: &str| to(Precision { significant: Some((least, most)), ..Precision::new() }, text);
+    assert!(significant(1, 3, "123456") == "123000" && significant(3, 3, "1") == "1.00" && significant(3, 3, "0") == "0.00");
+    assert!(significant(2, 2, "0.000996") == "0.0010" && significant(1, 2, "99.6") == "100");
+    let both = |priority: Priority, text: &str| to(Precision { significant: Some((3, 3)), priority, ..fixed(2) }, text);
+    assert!(both(Priority::MorePrecision, "1.2345") == "1.23" && both(Priority::LessPrecision, "123.456") == "123");
+    assert!(both(Priority::MorePrecision, "9.995") == "10.00" && both(Priority::LessPrecision, "9.995") == "10.0");
+    assert!(to(Precision { strips_zeros: true, ..fixed(2) }, "5") == "5" && to(Precision { strips_zeros: true, ..fixed(2) }, "5.1") == "5.10");
+    assert!(to(Precision { integer: 3, ..Precision::new() }, "5.1") == "005.1");
+}
+
+#[test]
+#[partial]
+fn digits_are_grouped_by_the_language() {
+    let (shared, language) = (shared(), language());
+    let of = |name: &str, grouping: Grouping, text: &str| {
+        NumberFormat::new(&language.locale(name).unwrap(), &shared).grouping(grouping).format(&number(text))
+    };
+    assert!(of("en", Grouping::Auto, "1234567.891") == "1,234,567.891" && of("en", Grouping::Auto, "123") == "123");
+    assert!(of("en", Grouping::MinTwo, "1234") == "1234" && of("en", Grouping::MinTwo, "12345") == "12,345");
+    assert!(of("es", Grouping::Auto, "1234,5".replace(',', ".").as_str()) == "1234,5" && of("es", Grouping::Auto, "12345") == "12.345");
+    assert!(of("es", Grouping::Always, "1234") == "1.234" && of("en", Grouping::Never, "1234567") == "1234567");
+    // Groups of two after the first, in another numbering system, whose signs are partly the root's.
+    assert!(of("fa", Grouping::Auto, "-1234567.5") == "\u{200e}-\u{200e}۱۲٬۳۴٬۵۶۷٫۵");
+}
+
+#[test]
+#[partial]
+fn a_numbering_system_can_be_asked_for() {
+    let (shared, language) = (shared(), language());
+    let format = NumberFormat::new(&language.locale("fa").unwrap(), &shared);
+    assert!(format.format(&number("12")) == "۱۲");
+    assert!(format.clone().numbering_system("latn").format(&number("12")) == "12");
+    assert!(format.numbering_system("none").format(&number("12")) == "۱۲");
+}
+
+#[test]
+#[partial]
+fn signs_are_shown_as_asked() {
+    let (shared, language) = (shared(), language());
+    let format = NumberFormat::new(&language.locale("en").unwrap(), &shared).precision(fixed(0));
+    for (sign, expected) in [
+        (SignDisplay::Auto, "-1 -0 -0 0 1 NaN"),
+        (SignDisplay::Always, "-1 -0 -0 +0 +1 +NaN"),
+        (SignDisplay::Never, "1 0 0 0 1 NaN"),
+        (SignDisplay::ExceptZero, "-1 0 0 0 +1 NaN"),
+        (SignDisplay::Negative, "-1 0 0 0 1 NaN"),
+    ] {
+        let format = format.clone().sign(sign);
+        let mut out = String::new();
+        for text in ["-1", "-0.1", "-0", "0.1", "1", "NaN"] {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(&format.format(&number(text)));
+        }
+        assert!(out == expected, "{sign:?} {out}");
+    }
+}
+
+#[test]
+#[partial]
+fn currencies_stand_where_the_language_has_them() {
+    let (shared, language) = (shared(), language());
+    let of = |name: &str, code: &str, display: CurrencyDisplay, is_accounting: bool, text: &str| {
+        let format = NumberFormat::new(&language.locale(name).unwrap(), &shared).precision(fixed(2));
+        told(&format.style(currency(code, display, is_accounting)).format_to_parts(&number(text)))
+    };
+    assert!(of("en", "usd", CurrencyDisplay::Symbol, false, "-1") == "minusSign=-|currency=$|integer=1|decimal=.|fraction=00");
+    assert!(of("en", "USD", CurrencyDisplay::Symbol, true, "-1") == "literal=(|currency=$|integer=1|decimal=.|fraction=00|literal=)");
+    assert!(of("en", "USD", CurrencyDisplay::Code, false, "1") == "currency=USD|literal=\u{a0}|integer=1|decimal=.|fraction=00");
+    assert!(of("en-GB", "USD", CurrencyDisplay::Symbol, false, "1") == "currency=US$|integer=1|decimal=.|fraction=00");
+    assert!(of("en-GB", "USD", CurrencyDisplay::NarrowSymbol, false, "1") == "currency=$|integer=1|decimal=.|fraction=00");
+    assert!(of("en", "USD", CurrencyDisplay::Name, false, "1") == "integer=1|decimal=.|fraction=00|literal= |currency=US dollars");
+    assert!(of("en", "XYZ", CurrencyDisplay::Name, false, "1") == "integer=1|decimal=.|fraction=00|literal= |currency=XYZ");
+    // One currency with a pattern of its own.
+    assert!(of("en", "CHF", CurrencyDisplay::Symbol, false, "1") == "integer=1|decimal=.|fraction=00|literal=\u{a0}|currency=CHF");
+}
+
+#[test]
+#[partial]
+fn percentages_and_units_have_their_words() {
+    let (shared, language) = (shared(), language());
+    let format = NumberFormat::new(&language.locale("en").unwrap(), &shared);
+    let of = |style: Style, text: &str| told(&format.clone().style(style).format_to_parts(&number(text)));
+    assert!(of(Style::Percent, "-0.256") == "minusSign=-|integer=25|decimal=.|fraction=6|percentSign=%");
+    assert!(of(unit("percent", Width::Short), "5") == "integer=5|unit=%");
+    assert!(of(unit("kilometer", Width::Long), "1") == "integer=1|literal= |unit=kilometer");
+    assert!(of(unit("kilometer", Width::Long), "1.5") == "integer=1|decimal=.|fraction=5|literal= |unit=kilometers");
+    assert!(of(unit("kilometer", Width::Short), "1") == "integer=1|literal= |unit=km");
+    assert!(of(unit("kilometer-per-second", Width::Long), "2") == "integer=2|literal= |unit=kilometers per second");
+    assert!(of(unit("kilometer-per-hour", Width::Long), "1") == "integer=1|literal= |unit=kilometer per hour");
+    assert!(of(unit("parsec", Width::Long), "1") == "integer=1|literal= |unit=parsec");
+}
+
+#[test]
+#[partial]
+fn large_numbers_are_shortened() {
+    let (shared, language) = (shared(), language());
+    let of = |name: &str, notation: Notation, text: &str| {
+        let format = NumberFormat::new(&language.locale(name).unwrap(), &shared).notation(notation);
+        let is_compact = notation == Notation::CompactShort || notation == Notation::CompactLong;
+        told(&format.precision(if is_compact { Precision::compact() } else { Precision::new() }).format_to_parts(&number(text)))
+    };
+    assert!(of("en", Notation::CompactShort, "999") == "integer=999" && of("en", Notation::CompactShort, "1234") == "integer=1|decimal=.|fraction=2|compact=K");
+    // Rounding reaches the next word.
+    assert!(of("en", Notation::CompactShort, "999999") == "integer=1|compact=M" && of("en", Notation::CompactShort, "-15500") == "minusSign=-|integer=16|compact=K");
+    assert!(of("en", Notation::CompactShort, "5e9") == "integer=5|group=,|integer=000|compact=M");
+    assert!(of("en", Notation::CompactLong, "2000") == "integer=2|literal= |compact=thousand" && of("en", Notation::CompactLong, "1000") == "compact=thousand");
+    // The word goes with what is written, 1,2, and not with 1200.
+    assert!(of("cs", Notation::CompactLong, "1200") == "integer=1|decimal=,|fraction=2|literal= |compact=tisíce");
+    assert!(of("cs", Notation::CompactLong, "5000") == "integer=5|literal= |compact=tisíc");
+    assert!(of("en", Notation::Scientific, "-12345") == "minusSign=-|integer=1|decimal=.|fraction=235|exponentSeparator=E|exponentInteger=4");
+    assert!(of("en", Notation::Engineering, "0.00012") == "integer=120|exponentSeparator=E|exponentMinusSign=-|exponentInteger=6");
+    assert!(of("en", Notation::Scientific, "Infinity") == "infinity=∞" && of("en", Notation::CompactShort, "NaN") == "nan=NaN");
+    let dollars = NumberFormat::new(&language.locale("en").unwrap(), &shared).notation(Notation::CompactShort).precision(Precision::compact());
+    assert!(dollars.style(currency("USD", CurrencyDisplay::Symbol, false)).format(&number("-1234")) == "-$1.2K");
+    // The name of the currency goes with the whole sum, 1200.
+    let crowns = NumberFormat::new(&language.locale("cs").unwrap(), &shared).notation(Notation::CompactLong).precision(Precision::compact());
+    assert!(crowns.style(currency("USD", CurrencyDisplay::Name, false)).format(&number("1200")) == "1,2 tisíce amerických dolarů");
+}
+
+#[test]
+#[partial]
+fn a_range_says_once_what_both_have() {
+    let (shared, language) = (shared(), language());
+    let format = NumberFormat::new(&language.locale("en").unwrap(), &shared).precision(fixed(0));
+    let of = |style: Style, a: &str, b: &str| told(&format.clone().style(style).format_range_to_parts(&number(a), &number(b)));
+    assert!(of(Style::Plain, "3", "5") == "<integer=3|literal=–|>integer=5" && of(Style::Plain, "3", "3") == "approximatelySign=~|integer=3");
+    assert!(of(Style::Plain, "-3", "5") == "<minusSign=-|<integer=3|literal= – |>integer=5" && of(Style::Plain, "-3", "-3") == "approximatelySign=~|minusSign=-|integer=3");
+    assert!(of(Style::Percent, "0.1", "0.2") == "<integer=10|<percentSign=%|literal= – |>integer=20|>percentSign=%");
+    assert!(of(currency("USD", CurrencyDisplay::Code, false), "3", "5") == "currency=USD|literal=\u{a0}|<integer=3|literal=–|>integer=5");
+    assert!(of(unit("kilometer", Width::Long), "1", "2") == "<integer=1|literal=–|>integer=2|literal= |unit=kilometers");
+}
+
+#[test]
+#[partial]
+fn plural_rules_look_at_what_is_written() {
+    let (shared, language) = (shared(), language());
+    let format = NumberFormat::new(&language.locale("en").unwrap(), &shared);
+    let count = |text: &str| format.plural(PluralKind::Cardinal, &number(text));
+    assert!(count("1") == Plural::One && count("-1") == Plural::One && count("2") == Plural::Other && count("1.5") == Plural::Other);
+    assert!(format.clone().precision(fixed(1)).plural(PluralKind::Cardinal, &number("1")) == Plural::Other);
+    assert!(count("Infinity") == Plural::Other && count("10000000001") == Plural::Other);
+    let rank = |text: &str| format.plural(PluralKind::Ordinal, &number(text));
+    assert!(rank("21") == Plural::One && rank("11") == Plural::Other && rank("102") == Plural::Two && rank("3") == Plural::Few && rank("13") == Plural::Other);
+    assert!(format.plural_of_range(PluralKind::Cardinal, &number("0"), &number("1")) == Plural::Other);
+    let czech = NumberFormat::new(&language.locale("cs").unwrap(), &shared);
+    assert!(czech.plural(PluralKind::Cardinal, &number("3")) == Plural::Few && czech.plural(PluralKind::Cardinal, &number("3.5")) == Plural::Many);
+    assert!(format.plurals(PluralKind::Ordinal).as_slice() == &[Plural::One, Plural::Two, Plural::Few, Plural::Other]);
+}
+
+#[test]
+#[partial]
+fn lists_are_joined_by_the_language() {
+    let language = language();
+    let of = |name: &str, kind: ListKind, items: &[&str]| ListFormat::new(&language.locale(name).unwrap(), kind, Width::Long).format(items);
+    assert!(of("en", ListKind::And, &[]) == "" && of("en", ListKind::And, &["a"]) == "a" && of("en", ListKind::And, &["a", "b"]) == "a and b");
+    assert!(of("en", ListKind::And, &["a", "b", "c", "d"]) == "a; b, c, and d");
+    assert!(of("es", ListKind::And, &["a", "b"]) == "a y b" && of("es", ListKind::And, &["a", "iglesia"]) == "a e iglesia");
+    assert!(of("es", ListKind::And, &["a", "hielo"]) == "a y hielo" && of("es", ListKind::And, &["a", "Hijos"]) == "a e Hijos");
+    assert!(of("es", ListKind::Or, &["a", "ocho"]) == "a u ocho" && of("es", ListKind::Or, &["7", "11"]) == "7 u 11" && of("es", ListKind::Or, &["a", "b"]) == "a o b");
+    assert!(of("he", ListKind::And, &["א", "ב"]) == "א וב" && of("he", ListKind::And, &["א", "b"]) == "א ו-b");
+    let parts = ListFormat::new(&language.locale("en").unwrap(), ListKind::And, Width::Long).format_to_parts(&["a", "b"]);
+    assert!(told(&parts) == "element=a|literal= and |element=b");
+}
+
+#[test]
+#[partial]
+fn times_from_now_have_words_where_there_are_some() {
+    let (shared, language) = (shared(), language());
+    let locale = language.locale("en").unwrap();
+    let of = |has_words: bool, text: &str| {
+        told(&RelativeFormat::new(&locale, NumberFormat::new(&locale, &shared), Width::Long, has_words).format_to_parts(&number(text), TimeUnit::Day))
+    };
+    assert!(of(true, "-1") == "literal=yesterday" && of(true, "-0") == "literal=today" && of(true, "1") == "literal=in |integer=1|literal= day");
+    assert!(of(false, "-1") == "integer=1|literal= day ago" && of(false, "-0") == "integer=0|literal= days ago");
+    assert!(of(true, "10") == "literal=in |integer=10|literal= days" && of(true, "-1.5") == "integer=1|decimal=.|fraction=5|literal= days ago");
+}
+
+#[test]
+#[partial]
+fn errors_say_what_is_wrong() {
+    assert!(DataError::Damaged.to_string() == "the data file is damaged");
+    assert!(TagError::Malformed.to_string() == "this is no language tag");
+    assert!(language().locale("fr").is_none());
+}

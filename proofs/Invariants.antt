@@ -1,0 +1,22 @@
+-- Copyright 2026 The polyglot contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Loop invariants and measures. Loops over a list need none.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+use Rattle.polyglot.crate.given as given
+from RattleGenerated.Prelude use length, ⊤, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+
+abbrev pub table-impl-Table-get {𝓁} : given.table-impl-Table-get-given {𝓁, _}
+table-impl-Table-get = record {
+  loop-low = λ now. now.high ≤ now.self.now.blocks;
+  loop-low-measure = λ now. now.high - now.low;
+  loop-at = λ now. ⊤;
+}
+
+abbrev pub table-push_number {𝓁} : given.table-push_number-given {𝓁, _}
+table-push_number = record {
+  loop-rest = λ now. ⊤;
+}

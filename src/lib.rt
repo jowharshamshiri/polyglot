@@ -1,0 +1,44 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Numbers, sums of money, measures, plurals, lists and times from now as the world's languages write them, and language tags, by
+//! Unicode CLDR 49.0.0.
+//!
+//! The data of the languages is not in the can: a program reads the files that the can's repository makes, and gives their bytes
+//! to `Shared::read` and `Language::read`.
+//!
+//! Every function ends, does not panic and stays in bounds, on any file, number and text. That the answers are CLDR's is tested
+//! and not proved.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod decimal;
+mod error;
+mod language;
+mod list;
+mod number;
+mod part;
+mod pattern;
+mod plural;
+mod relative;
+mod shared;
+mod table;
+mod tag;
+
+pub use decimal::{Decimal, MAX_EXPONENT, RoundingMode};
+pub use error::{DataError, TagError};
+pub use language::{Language, Locale};
+pub use list::{ListFormat, ListKind};
+pub use number::{
+    CurrencyDisplay, Grouping, MAX_DIGITS, Notation, NumberFormat, Precision, Priority, SignDisplay, Style, UNITS, Width,
+};
+pub use part::{Part, PartKind, Source, text_of};
+pub use plural::{Plural, PluralKind};
+pub use relative::{RelativeFormat, TimeUnit};
+pub use shared::{Found, Shared};
+pub use table::{Table, write};
+pub use tag::Tag;
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,338 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What all languages share: the preferred forms of tags, likely subtags, which languages there are, digits and currencies.
+
+use crate::error::DataError;
+use crate::table::Table;
+use crate::tag::{Id, Tag};
+
+/// The data that all languages share.
+#[derive(Drop)]
+pub struct Shared {
+    table: Table,
+}
+
+/// A language that there is data for.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// The tag that was found, as `en-GB`.
+    pub tag: String,
+    /// The name of the language whose file has it, as `en`.
+    pub file: String,
+    /// What `Language::locale` takes, as `en-GB`; for `en-US` it is `en`.
+    pub locale: String,
+}
+
+/// How often aliases are followed. None leads to an alias of an alias of an alias.
+const ROUNDS: usize = 4;
+
+/// The texts one after the other.
+pub(crate) fn join(parts: &[&str]) -> String {
+    let mut out = String::new();
+    for &part in parts {
+        out.push_str(part);
+    }
+    out
+}
+
+impl Shared {
+    /// Reads the file `shared`.
+    pub fn read(bytes: Vec<u8>) -> Result<Shared, DataError> {
+        let table = Table::read(bytes)?;
+        if table.get("version").is_none() {
+            return Err(DataError::Damaged);
+        }
+        Ok(Shared { table })
+    }
+
+    /// The version of CLDR that the data is from, as `49.0.0`.
+    pub fn version(&self) -> &str {
+        self.table.get("version").unwrap_or("")
+    }
+
+    /// Every tag that there is data for, in order.
+    pub fn tags(&self) -> Vec<&str> {
+        self.words("tags")
+    }
+
+    /// The currencies, as their codes, in order.
+    pub fn currencies(&self) -> Vec<&str> {
+        self.words("currencies")
+    }
+
+    /// The numbering systems that have a digit for each of 0 to 9, in order.
+    pub fn numbering_systems(&self) -> Vec<&str> {
+        self.words("digits")
+    }
+
+    fn words(&self, key: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        for word in self.table.get(key).unwrap_or("").split(' ') {
+            if !word.is_empty() {
+                out.push(word);
+            }
+        }
+        out
+    }
+
+    /// The digits 0 to 9 of a numbering system, as `۰۱۲۳۴۵۶۷۸۹` for `arabext`.
+    pub fn digits(&self, system: &str) -> Option<&str> {
+        self.table.get(&join(&["digits/", system]))
+    }
+
+    /// The text of a key.
+    pub(crate) fn text(&self, key: &str) -> Option<&str> {
+        self.table.get(key)
+    }
+
+    /// How many digits a currency has after the decimal sign, by CLDR: 2 if it says nothing of it.
+    pub fn currency_digits(&self, currency: &str) -> u8 {
+        match self.table.get(&join(&["currency/", &currency.to_ascii_uppercase()])) {
+            Some(text) => text.parse::<u8>().unwrap_or(2),
+            None => 2,
+        }
+    }
+
+    /// The tag in the form that Unicode prefers: names that were replaced give way to the new ones (UTS #35, annex C).
+    pub fn canonical(&self, tag: &Tag) -> Tag {
+        let mut out = tag.clone();
+        self.prefer(&mut out.id);
+        if let Some(id) = &mut out.transform {
+            self.prefer(id);
+        }
+        for entry in out.keywords.as_mut_slice() {
+            self.prefer_value(entry);
+        }
+        for entry in out.fields.as_mut_slice() {
+            self.prefer_value(entry);
+        }
+        out
+    }
+
+    fn prefer_value(&self, entry: &mut (String, String)) {
+        let text = if entry.1.is_empty() { "true" } else { entry.1.as_str() };
+        if let Some(value) = self.table.get(&join(&["value/", &entry.0, "/", text])) {
+            entry.1 = if value == "true" { String::new() } else { String::from(value) };
+        }
+    }
+
+    fn prefer(&self, id: &mut Id) {
+        for _ in 0..ROUNDS {
+            if !self.prefer_language(id) {
+                break;
+            }
+        }
+        if let Some(script) = self.table.get(&join(&["alias/script/", &id.script])) {
+            id.script = String::from(script);
+        }
+        if let Some(regions) = self.table.get(&join(&["alias/region/", &id.region])) {
+            id.region = self.region_of(id, regions);
+        }
+        let mut variants = Vec::new();
+        for variant in id.variants.as_slice() {
+            let text = self.table.get(&join(&["alias/variant/", variant])).unwrap_or(variant);
+            crate::tag::insert(&mut variants, String::from(text));
+        }
+        id.variants = variants;
+    }
+
+    /// The one of several regions that the language is likely spoken in, or the first.
+    fn region_of(&self, id: &Id, regions: &str) -> String {
+        let mut likely = id.clone();
+        likely.region = String::new();
+        self.add_likely(&mut likely);
+        let mut first: Option<&str> = None;
+        for region in regions.split(' ') {
+            if region == likely.region.as_str() {
+                return String::from(region);
+            }
+            if first.is_none() {
+                first = Some(region);
+            }
+        }
+        String::from(first.unwrap_or(regions))
+    }
+
+    /// Follows the first alias of the language, alone or with variants or its region. False if it has none.
+    fn prefer_language(&self, id: &mut Id) -> bool {
+        // All variants together, each alone, each with any language.
+        let mut joined = String::new();
+        for variant in id.variants.as_slice() {
+            joined.push('-');
+            joined.push_str(variant);
+        }
+        if id.variants.len() > 1 {
+            if let Some(text) = self.language_alias("und", &joined) {
+                let text = String::from(text);
+                id.variants = Vec::new();
+                return replace(id, &text, false);
+            }
+        }
+        let mut found: Option<(String, String)> = None;
+        for variant in id.variants.as_slice() {
+            let end = join(&["-", variant]);
+            let text = match self.language_alias(&id.language, &end) {
+                Some(text) => Some(text),
+                None => self.language_alias("und", &end),
+            };
+            if let (None, Some(text)) = (&found, text) {
+                found = Some((variant.clone(), String::from(text)));
+            }
+        }
+        if let Some((used, text)) = found {
+            let mut left = Vec::new();
+            for variant in id.variants.as_slice() {
+                if *variant != used {
+                    left.push(variant.clone());
+                }
+            }
+            id.variants = left;
+            return replace(id, &text, false);
+        }
+        if !id.region.is_empty() {
+            let end = join(&["-", &id.region.to_ascii_lowercase()]);
+            if let Some(text) = self.language_alias(&id.language, &end) {
+                let text = String::from(text);
+                return replace(id, &text, true);
+            }
+        }
+        if let Some(text) = self.language_alias(&id.language, "") {
+            let text = String::from(text);
+            return replace(id, &text, false);
+        }
+        false
+    }
+
+    fn language_alias(&self, language: &str, end: &str) -> Option<&str> {
+        self.table.get(&join(&["alias/language/", language, end]))
+    }
+
+    /// The tag with the script and region that its language is likely written and spoken in, where it has none, or the likely
+    /// language of its script and region (UTS #35, Add Likely Subtags). Without an answer the tag is as it was.
+    pub fn maximized(&self, tag: &Tag) -> Tag {
+        let mut out = tag.clone();
+        self.add_likely(&mut out.id);
+        out
+    }
+
+    /// Fills what is missing, which the unknown script `Zzzz` and the unknown region `ZZ` are too. False if nothing is known of
+    /// the language.
+    fn add_likely(&self, id: &mut Id) -> bool {
+        let language = if id.language.is_empty() { "und" } else { id.language.as_str() };
+        if language != "und" && !id.script.is_empty() && !id.region.is_empty() {
+            return true;
+        }
+        if id.script.as_str() == "Zzzz" {
+            id.script = String::new();
+        }
+        if id.region.as_str() == "ZZ" {
+            id.region = String::new();
+        }
+        let script = id.script.as_str();
+        let region = id.region.as_str();
+        let mut text = None;
+        if !script.is_empty() && !region.is_empty() {
+            text = self.table.get(&join(&["likely/", language, "-", script, "-", region]));
+        }
+        if let (None, false) = (text, script.is_empty()) {
+            text = self.table.get(&join(&["likely/", language, "-", script]));
+        }
+        if let (None, false) = (text, region.is_empty()) {
+            text = self.table.get(&join(&["likely/", language, "-", region]));
+        }
+        if let None = text {
+            text = self.table.get(&join(&["likely/", language]));
+        }
+        let Some(text) = text else { return false };
+        let Ok(likely) = Tag::parse(text) else { return false };
+        if language == "und" {
+            id.language = likely.id.language.clone();
+        }
+        if id.script.is_empty() {
+            id.script = likely.id.script.clone();
+        }
+        if id.region.is_empty() {
+            id.region = likely.id.region.clone();
+        }
+        true
+    }
+
+    /// The shortest tag that `maximized` makes the same of (UTS #35, Remove Likely Subtags).
+    pub fn minimized(&self, tag: &Tag) -> Tag {
+        let mut whole = tag.id.clone();
+        if !self.add_likely(&mut whole) {
+            return tag.clone();
+        }
+        let mut out = tag.clone();
+        out.id.language = whole.language.clone();
+        out.id.script = String::new();
+        out.id.region = String::new();
+        if self.is_likely(&out.id, &whole) {
+            return out;
+        }
+        out.id.region = whole.region.clone();
+        if self.is_likely(&out.id, &whole) {
+            return out;
+        }
+        out.id.script = whole.script.clone();
+        out.id.region = String::new();
+        if self.is_likely(&out.id, &whole) {
+            return out;
+        }
+        out.id.region = whole.region.clone();
+        out
+    }
+
+    fn is_likely(&self, id: &Id, whole: &Id) -> bool {
+        let mut trial = id.clone();
+        self.add_likely(&mut trial);
+        trial == *whole
+    }
+
+    /// The longest beginning of a tag that there is data for: for `fa-IR` itself, for `fa-XX` `fa`. Extensions do not count.
+    /// None if there is no data for the language.
+    pub fn find(&self, tag: &Tag) -> Option<Found> {
+        let mut trial = tag.id.clone();
+        for _ in tag.id.variants.as_slice() {
+            if let Some(found) = self.found(&trial.text()) {
+                return Some(found);
+            }
+            trial.variants.pop();
+        }
+        if let Some(found) = self.found(&trial.text()) {
+            return Some(found);
+        }
+        trial.region = String::new();
+        if let Some(found) = self.found(&trial.text()) {
+            return Some(found);
+        }
+        trial.script = String::new();
+        self.found(&trial.text())
+    }
+
+    fn found(&self, tag: &str) -> Option<Found> {
+        let text = self.table.get(&join(&["tag/", tag]))?;
+        let (file, locale) = text.split_once(' ')?;
+        Some(Found { tag: String::from(tag), file: String::from(file), locale: String::from(locale) })
+    }
+}
+
+/// Puts an alias's replacement in the place of a language, and of its region if that was part of the alias. What the
+/// replacement does not say stays. False if that changes nothing.
+fn replace(id: &mut Id, text: &str, with_region: bool) -> bool {
+    let Ok(new) = Tag::parse(text) else { return false };
+    if new.id.language.as_str() != "und" {
+        id.language = new.id.language.clone();
+    }
+    if id.script.is_empty() {
+        id.script = new.id.script.clone();
+    }
+    if id.region.is_empty() || with_region {
+        id.region = new.id.region.clone();
+    }
+    for variant in new.id.variants.as_slice() {
+        crate::tag::insert(&mut id.variants, variant.clone());
+    }
+    true
+}

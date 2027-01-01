@@ -1,0 +1,128 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Patterns: of numbers, as `#,##0.00 ¤;(#,##0.00 ¤)`, and with places, as `{0} km`.
+
+/// What stands before and after the digits. `-` is for the sign, `%` for the percent sign and `¤` for the currency; what is
+/// quoted stands after a `\u{1}` each.
+#[derive(Drop, Clone, PartialEq, Eq)]
+pub struct Affixes {
+    pub before: String,
+    pub after: String,
+}
+
+/// What marks a character that stands for itself.
+const QUOTED: char = '\u{1}';
+
+/// Parts one side of a pattern at the characters that stand for digits, which `is_digit` knows.
+fn affixes(pattern: &str, is_compact: bool) -> Affixes {
+    let mut before = String::new();
+    let mut after = String::new();
+    let mut is_after = false;
+    let mut is_quoted = false;
+    for c in pattern.chars() {
+        if c == '\'' {
+            is_quoted = !is_quoted;
+            continue;
+        }
+        let is_digit = c == '0' || (!is_compact && (c == '#' || c == ',' || c == '.' || c == 'E'));
+        if is_digit && !is_quoted {
+            is_after = true;
+            continue;
+        }
+        let side = if is_after { &mut after } else { &mut before };
+        if is_quoted {
+            side.push(QUOTED);
+        }
+        side.push(c);
+    }
+    Affixes { before, after }
+}
+
+/// The affixes of a number with a sign, which is empty, `-`, `+`, `~` or `~` and another. The negative side of a pattern says
+/// where the sign stands; without one it stands first.
+pub fn signed(pattern: &str, sign: &str, is_compact: bool) -> Affixes {
+    let (positive, negative) = match pattern.split_once(';') {
+        Some((positive, negative)) => (positive, Some(negative)),
+        None => (pattern, None),
+    };
+    if sign.is_empty() {
+        return affixes(positive, is_compact);
+    }
+    if let Some(negative) = negative {
+        let found = affixes(negative, is_compact);
+        if sign == "-" {
+            return found;
+        }
+        if found.before.contains('-') || found.after.contains('-') {
+            return Affixes { before: found.before.replace("-", sign), after: found.after.replace("-", sign) };
+        }
+    }
+    let mut found = affixes(positive, is_compact);
+    found.before = crate::shared::join(&[sign, &found.before]);
+    found
+}
+
+/// The sizes of the group next to the decimal sign and of the others, as 3 and 2 for `#,##,##0.###`. 0 for no groups.
+pub fn groups(pattern: &str) -> (u32, u32) {
+    let (positive, _) = pattern.split_once(';').unwrap_or((pattern, ""));
+    let (integer, _) = positive.split_once('.').unwrap_or((positive, ""));
+    let mut count = 0;
+    let mut sizes: (u32, u32) = (0, 0);
+    let mut is_any = false;
+    for c in integer.chars() {
+        if c == ',' {
+            sizes = (0, count);
+            count = 0;
+            is_any = true;
+        } else if c == '#' || c == '0' {
+            count = u32::saturating_add(count, 1);
+        }
+    }
+    if !is_any {
+        return (0, 0);
+    }
+    // Of `#,##0` only the first group has an end.
+    let commas = integer.matches(',').count();
+    (count, if commas > 1 { sizes.1 } else { count })
+}
+
+/// How many zeros a compact pattern has: the digits before the decimal sign.
+pub fn zeros(pattern: &str) -> i32 {
+    let (positive, _) = pattern.split_once(';').unwrap_or((pattern, ""));
+    let mut count: i32 = 0;
+    let mut is_quoted = false;
+    for c in positive.chars() {
+        if c == '\'' {
+            is_quoted = !is_quoted;
+        } else if c == '0' && !is_quoted {
+            count = count.saturating_add(1);
+        }
+    }
+    count
+}
+
+/// Calls for each character of an affix, and whether it stands for itself.
+pub fn characters(affix: &str) -> Vec<(char, bool)> {
+    let mut out = Vec::new();
+    let mut is_quoted = false;
+    for c in affix.chars() {
+        if c == QUOTED && !is_quoted {
+            is_quoted = true;
+        } else {
+            out.push((c, is_quoted));
+            is_quoted = false;
+        }
+    }
+    out
+}
+
+/// What stands before, between and after the places `{0}` and `{1}` of a pattern, and whether `{1}` is first. None if it has
+/// not both.
+pub fn two_places(pattern: &str) -> Option<(&str, &str, &str, bool)> {
+    let (before, rest) = pattern.split_once('{')?;
+    let (number, rest) = rest.split_once('}')?;
+    let (between, rest) = rest.split_once('{')?;
+    let (_, after) = rest.split_once('}')?;
+    Some((before, between, after, number == "1"))
+}

@@ -1,0 +1,478 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Writes polyglot's data files into the folder OUT, made from the files of Unicode CLDR that fetch.sh puts in the folder DATA:
+//! `shared`, and one for each language of the file LANGUAGES, named by it:
+//!
+//!     make DATA LANGUAGES OUT
+//!
+//! It stops at anything in the files that it does not expect, and reads each file that it has written back.
+
+#![dialect(Rust)]
+
+mod json;
+
+use json::Json;
+use polyglot::{Table, UNITS};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Texts = BTreeMap<String, String>;
+
+const SEPARATOR: char = '/';
+
+fn read(folder: &str, file: &str) -> Json {
+    let path = format!("{folder}/{file}");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{path} cannot be read"));
+    Json::parse(&text).unwrap_or_else(|| panic!("{path} is no JSON"))
+}
+
+/// A file about all languages.
+fn supplement(folder: &str, name: &str) -> Json {
+    read(folder, &format!("cldr-core/supplemental/{name}.json")).at("supplemental")
+}
+
+/// Writes a file, and reads each of its texts back.
+fn write(out: &str, name: &str, texts: &Texts) -> usize {
+    let entries: Vec<(&str, &str)> = texts.iter().map(|(key, text)| (key.as_str(), text.as_str())).collect();
+    let bytes = polyglot::write(&entries).unwrap_or_else(|| panic!("{name} does not fit the form"));
+    let size = bytes.len();
+    std::fs::write(format!("{out}/{name}"), &bytes).expect("OUT can be written");
+    let table = Table::read(bytes).expect("what was written is a data file");
+    for (key, text) in &entries {
+        assert!(table.get(key) == Some(text), "{name}: {key} does not read back");
+    }
+    size
+}
+
+/// What CLDR says for all languages, in words that stand between `/`.
+struct World {
+    parents: Json,
+    default_content: BTreeSet<String>,
+    cardinal: Json,
+    ordinal: Json,
+    ranges: Json,
+}
+
+impl World {
+    /// The locale that one takes its texts from, or None for the root.
+    fn parent(&self, locale: &str) -> Option<String> {
+        let found = match self.parents.find(locale) {
+            Some(parent) => parent.text(),
+            None => locale.rsplit_once('-').map_or("und", |(parent, _)| parent).to_string(),
+        };
+        if found == "und" || found == "root" { None } else { Some(found) }
+    }
+
+    /// The rules of a locale or of the nearest before it that has some. The language itself has some.
+    fn rules(&self, all: &Json, locale: &str) -> Option<Json> {
+        let mut locale = locale.to_string();
+        loop {
+            if let Some(found) = all.find(&locale) {
+                return Some(found.clone());
+            }
+            locale = locale.rsplit_once('-')?.0.to_string();
+        }
+    }
+}
+
+/// Plural rules in one text: `one:i = 1 and v = 0;few:…`, without `other` and without CLDR's examples.
+fn rules_text(rules: &Json) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for name in ["zero", "one", "two", "few", "many"] {
+        if let Some(rule) = rules.find(&format!("pluralRule-count-{name}")) {
+            let rule = rule.text();
+            out.push(format!("{name}:{}", rule.split('@').next().unwrap().trim()));
+        }
+    }
+    out.join(";")
+}
+
+/// `pluralRange-start-one-end-other` and `other` as `one other other`.
+fn ranges_text(ranges: &Json) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for (key, value) in ranges.entries() {
+        let (start, end) = key.strip_prefix("pluralRange-start-").unwrap().split_once("-end-").unwrap();
+        out.push(format!("{start} {end} {}", value.text()));
+    }
+    out.join(";")
+}
+
+fn put(texts: &mut Texts, key: String, text: &str) {
+    assert!(!key.contains(' ') && !key.contains('|'), "{key} cannot be a key");
+    assert!(texts.insert(key.clone(), text.to_string()).is_none(), "{key} twice");
+}
+
+/// The texts of a pattern by the forms of words: `1000-count-one` and so on.
+fn put_counted(texts: &mut Texts, start: &str, name: &str, text: &str, marker: &str) -> bool {
+    match name.strip_prefix(marker) {
+        Some(form) if !form.contains('-') => {
+            put(texts, format!("{start}{form}"), text);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn compact(texts: &mut Texts, start: &str, patterns: &Json) {
+    for (key, text) in patterns.entries() {
+        let Some((power, form)) = key.split_once("-count-") else { panic!("{key}") };
+        // Others for currencies of letters are not used. A digit is the text for that number alone: `mille` for exactly 1000.
+        assert!(form == "1" || !form.starts_with(|c: char| c.is_ascii_digit()), "{key}");
+        if form.contains('-') {
+            continue;
+        }
+        put(texts, format!("{start}{}/{form}", power.len() - 1), &text.text());
+    }
+}
+
+/// Every text that polyglot uses of a locale, as CLDR has it resolved.
+fn resolved(data: &str, world: &World, locale: &str) -> Texts {
+    let mut texts = Texts::new();
+    let main = |package: &str, file: &str| read(data, &format!("cldr-{package}-full/main/{locale}/{file}.json")).at("main").at(locale);
+    let numbers = main("numbers", "numbers").at("numbers");
+    put(&mut texts, "numbering".to_string(), &numbers.at("defaultNumberingSystem").text());
+    put(&mut texts, "grouping".to_string(), &numbers.at("minimumGroupingDigits").text());
+    for (key, value) in numbers.entries() {
+        let Some((kind, system)) = key.split_once("-numberSystem-") else { continue };
+        match kind {
+            "symbols" => {
+                for (name, text) in value.entries() {
+                    let is_used = ["decimal", "group", "percentSign", "plusSign", "minusSign", "approximatelySign", "exponential",
+                        "infinity", "nan", "currencyDecimal", "currencyGroup"].contains(&name.as_str());
+                    if is_used {
+                        put(&mut texts, format!("symbol/{system}/{name}"), &text.text());
+                    }
+                }
+            }
+            "decimalFormats" => {
+                put(&mut texts, format!("pattern/{system}/decimal"), &value.at("standard").text());
+                for width in ["long", "short"] {
+                    compact(&mut texts, &format!("compact/{system}/{width}/"), &value.at(width).at("decimalFormat"));
+                }
+            }
+            "percentFormats" => put(&mut texts, format!("pattern/{system}/percent"), &value.at("standard").text()),
+            "currencyFormats" => {
+                for (from, to) in [("standard", "currency"), ("standard-alphaNextToNumber", "currency-letters"),
+                    ("accounting", "accounting"), ("accounting-alphaNextToNumber", "accounting-letters")] {
+                    if let Some(text) = value.find(from) {
+                        put(&mut texts, format!("pattern/{system}/{to}"), &text.text());
+                    }
+                }
+                let spacing = value.at("currencySpacing");
+                let space = spacing.at("beforeCurrency").at("insertBetween").text();
+                assert!(space == spacing.at("afterCurrency").at("insertBetween").text(), "{locale}: two spaces");
+                put(&mut texts, format!("pattern/{system}/currency-space"), &space);
+                if let Some(short) = value.find("short") {
+                    compact(&mut texts, &format!("compact/{system}/currency/"), &short.at("standard"));
+                }
+                for (name, text) in value.entries() {
+                    if let Json::Text(text) = text {
+                        put_counted(&mut texts, &format!("pattern/{system}/currency-name/"), name, text, "unitPattern-count-");
+                    }
+                }
+            }
+            "miscPatterns" => put(&mut texts, format!("pattern/{system}/range"), &value.at("range").text()),
+            "scientificFormats" | "rationalFormats" => {}
+            _ => panic!("{locale}: {key}"),
+        }
+    }
+    for (code, names) in main("numbers", "currencies").at("numbers").at("currencies").entries() {
+        for (name, text) in names.entries() {
+            let text = text.text();
+            let start = format!("currency/{code}/");
+            match name.as_str() {
+                "symbol" => put(&mut texts, format!("{start}symbol"), &text),
+                "symbol-alt-narrow" => put(&mut texts, format!("{start}narrow"), &text),
+                "displayName" => put(&mut texts, format!("{start}name"), &text),
+                "pattern" | "decimal" | "group" => put(&mut texts, format!("{start}{name}"), &text),
+                _ => {
+                    put_counted(&mut texts, &start, name, &text, "displayName-count-");
+                }
+            }
+        }
+    }
+    let units = main("units", "units").at("units");
+    for width in ["long", "short", "narrow"] {
+        let units = units.at(width);
+        put(&mut texts, format!("unit/{width}/per"), &units.at("per").at("compoundUnitPattern").text());
+        for (key, patterns) in units.entries() {
+            let Some((_, unit)) = key.split_once('-') else { continue };
+            let is_used = UNITS.contains(&unit)
+                || unit.split_once("-per-").map_or(false, |(unit, per)| UNITS.contains(&unit) && UNITS.contains(&per));
+            // `person` forms are for ages.
+            if !is_used {
+                continue;
+            }
+            for (name, text) in patterns.entries() {
+                let Json::Text(text) = text else { continue };
+                let start = format!("unit/{width}/{unit}/");
+                if name == "perUnitPattern" {
+                    put(&mut texts, format!("{start}per"), text);
+                } else {
+                    put_counted(&mut texts, &start, name, text, "unitPattern-count-");
+                }
+            }
+        }
+    }
+    let fields = main("dates", "dateFields").at("dates").at("fields");
+    for unit in ["year", "quarter", "month", "week", "day", "hour", "minute", "second"] {
+        for (width, end) in [("long", ""), ("short", "-short"), ("narrow", "-narrow")] {
+            let start = format!("relative/{width}/{unit}/");
+            for (name, value) in fields.at(&format!("{unit}{end}")).entries() {
+                if let Some(number) = name.strip_prefix("relative-type-") {
+                    put(&mut texts, format!("{start}{number}"), &value.text());
+                }
+                for (from, to) in [("relativeTime-type-future", "future/"), ("relativeTime-type-past", "past/")] {
+                    if name == from {
+                        for (name, text) in value.entries() {
+                            put_counted(&mut texts, &format!("{start}{to}"), name, &text.text(), "relativeTimePattern-count-");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let lists = main("misc", "listPatterns").at("listPatterns");
+    for (from, to) in [("standard", "and"), ("or", "or"), ("unit", "unit")] {
+        for (width, end) in [("long", ""), ("short", "-short"), ("narrow", "-narrow")] {
+            let patterns = lists.at(&format!("listPattern-type-{from}{end}"));
+            for (name, to_name) in [("start", "start"), ("middle", "middle"), ("end", "end"), ("2", "two")] {
+                put(&mut texts, format!("list/{to}/{width}/{to_name}"), &patterns.at(name).text());
+            }
+        }
+    }
+    put(&mut texts, "plural/cardinal".to_string(), &rules_text(&world.rules(&world.cardinal, locale).expect("cardinal rules")));
+    put(&mut texts, "plural/ordinal".to_string(), &rules_text(&world.rules(&world.ordinal, locale).expect("ordinal rules")));
+    let ranges = world.rules(&world.ranges, locale).map_or(String::new(), |ranges| ranges_text(&ranges));
+    put(&mut texts, "plural/range".to_string(), &ranges);
+    texts
+}
+
+/// Whether a key is the form of a word, and the key of the form `other` that stands for it where it is missing.
+fn other_form(key: &str) -> Option<String> {
+    let (start, form) = key.rsplit_once(SEPARATOR)?;
+    ["zero", "one", "two", "few", "many", "1"].contains(&form).then(|| format!("{start}/other"))
+}
+
+/// Without the forms of words that are as `other`, which polyglot reads in their place.
+fn shortened(texts: &Texts) -> Texts {
+    let mut out = Texts::new();
+    for (key, text) in texts {
+        let is_other = other_form(key).map_or(false, |other| texts.get(&other) == Some(text));
+        if !is_other {
+            out.insert(key.clone(), text.clone());
+        }
+    }
+    out
+}
+
+/// The file of a language: each of its locales with what its parent has otherwise.
+fn language_file(data: &str, world: &World, locales: &[String]) -> Texts {
+    let whole: BTreeMap<String, Texts> = locales.iter().map(|locale| (locale.clone(), resolved(data, world, locale))).collect();
+    let mut out = Texts::new();
+    for (locale, texts) in &whole {
+        let mut chain = vec![format!("{locale}|")];
+        // One that takes its texts from another language, as `hi-Latn` from `en-IN`, or lacks some that its parent has, has them
+        // all itself.
+        let in_file = |name: &str| {
+            world.parent(name).filter(|parent| {
+                whole.get(parent).map_or(false, |texts| shortened(texts).keys().all(|key| whole[name].contains_key(key)))
+            })
+        };
+        let mut parent = in_file(locale);
+        let nearest = parent.clone();
+        while let Some(name) = parent {
+            chain.push(format!("{name}|"));
+            parent = in_file(&name);
+        }
+        put_raw(&mut out, format!("{locale}|"), &chain.join(" "));
+        let own = shortened(texts);
+        let inherited = nearest.as_ref().map_or(Texts::new(), |name| shortened(&whole[name]));
+        for (key, text) in &own {
+            if inherited.get(key) != Some(text) {
+                put_raw(&mut out, format!("{locale}|{key}"), text);
+            }
+        }
+        for key in inherited.keys() {
+            if !own.contains_key(key) {
+                // The parent has a form of its own for what is as `other` here.
+                let text = texts.get(key).unwrap_or_else(|| panic!("{locale} has no {key}, and its parent has"));
+                put_raw(&mut out, format!("{locale}|{key}"), text);
+            }
+        }
+    }
+    out
+}
+
+fn put_raw(texts: &mut Texts, key: String, text: &str) {
+    assert!(texts.insert(key.clone(), text.to_string()).is_none(), "{key} twice");
+}
+
+/// The symbols that the root has for a numbering system of its own.
+fn root_symbols(data: &str, texts: &mut Texts) {
+    let root = std::fs::read_to_string(format!("{data}/root.xml")).expect("root.xml");
+    for part in root.split("<symbols numberSystem=\"").skip(1) {
+        let (system, rest) = part.split_once("\">").unwrap();
+        let (body, _) = rest.split_once("</symbols>").unwrap();
+        if system == "latn" || body.contains("<alias") {
+            continue;
+        }
+        for name in ["decimal", "group", "percentSign", "plusSign", "minusSign", "approximatelySign", "exponential", "infinity", "nan"] {
+            let (_, rest) = body.split_once(&format!("<{name}>")).unwrap_or_else(|| panic!("root.xml: {system} has no {name}"));
+            put(texts, format!("symbol/{system}/{name}"), rest.split_once("</").unwrap().0);
+        }
+    }
+}
+
+fn is_value(text: &str) -> bool {
+    text.split('-').all(|part| part.len() >= 3 && part.len() <= 8 && part.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// The values of the extensions `u` and `t` that have a newer or shorter name.
+fn values(data: &str, aliases: &Json, texts: &mut Texts) {
+    for file in ["calendar", "collation", "currency", "measure", "number", "segmentation", "timezone", "transform", "variant",
+        "transform-destination", "transform_hybrid", "transform_ime", "transform_keyboard", "transform_mt", "transform_private_use"] {
+        for (_, keys) in read(data, &format!("cldr-bcp47/bcp47/{file}.json")).at("keyword").entries() {
+            for (key, types) in keys.entries() {
+                for (name, about) in types.entries() {
+                    let Json::Map(_) = about else { continue };
+                    let preferred = about.find("_preferred").map(|name| name.text());
+                    let target = preferred.clone().unwrap_or(name.clone());
+                    // Names of time zones are aliases too, and cannot stand in a tag, but for a few that differ only in case.
+                    let mut names: BTreeSet<String> = match about.find("_alias") {
+                        Some(alias) => alias.text().split(' ').map(|name| name.to_ascii_lowercase()).collect(),
+                        None => BTreeSet::new(),
+                    };
+                    if preferred.is_some() {
+                        names.insert(name.clone());
+                    }
+                    for alias in names {
+                        if is_value(&alias) && alias != target {
+                            // A name can be an alias of the one that is preferred to it.
+                            let before = texts.insert(format!("value/{key}/{alias}"), target.clone());
+                            assert!(before.is_none() || before.as_ref() == Some(&target), "{key} {alias} has two names");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (name, alias) in aliases.at("subdivisionAlias").entries() {
+        let text = alias.at("_replacement").text();
+        let first = text.split(' ').next().unwrap().to_ascii_lowercase();
+        // A region stands for the whole of it.
+        let first = if first.len() == 2 { format!("{first}zzzz") } else { first };
+        for key in ["rg", "sd"] {
+            put(texts, format!("value/{key}/{name}"), &first);
+        }
+    }
+}
+
+fn shared_file(data: &str, world: &World, languages: &[(String, Vec<String>)]) -> Texts {
+    let mut texts = Texts::new();
+    put(&mut texts, "version".to_string(), &read(data, "cldr-core/package.json").at("version").text());
+    let aliases = supplement(data, "aliases").at("metadata").at("alias");
+    for (name, alias) in aliases.at("languageAlias").entries() {
+        let to = alias.at("_replacement").text();
+        // Of those that the syntax no longer has, as `i-klingon` and `zh-min-nan`, none can be asked for.
+        if polyglot::Tag::parse(name).is_ok() {
+            put(&mut texts, format!("alias/language/{}", name.to_ascii_lowercase()), &to);
+        }
+    }
+    for (from, to) in [("scriptAlias", "script"), ("territoryAlias", "region"), ("variantAlias", "variant")] {
+        for (name, alias) in aliases.at(from).entries() {
+            put(&mut texts, format!("alias/{to}/{name}"), &alias.at("_replacement").text());
+        }
+    }
+    values(data, &aliases, &mut texts);
+    for (name, likely) in supplement(data, "likelySubtags").at("likelySubtags").entries() {
+        put(&mut texts, format!("likely/{name}"), &likely.text());
+    }
+    for (code, about) in supplement(data, "currencyData").at("currencyData").at("fractions").entries() {
+        let digits = about.at("_digits").text();
+        if code != "DEFAULT" && digits != "2" {
+            put(&mut texts, format!("currency/{code}"), &digits);
+        }
+    }
+    let mut systems: Vec<String> = Vec::new();
+    for (name, about) in supplement(data, "numberingSystems").at("numberingSystems").entries() {
+        if about.at("_type").text() == "numeric" {
+            let digits = about.at("_digits").text();
+            assert!(digits.chars().count() == 10, "{name}: {digits}");
+            put(&mut texts, format!("digits/{name}"), &digits);
+            systems.push(name.clone());
+        }
+    }
+    put(&mut texts, "digits".to_string(), &systems.join(" "));
+    root_symbols(data, &mut texts);
+    let names = read(data, "cldr-numbers-full/main/en/currencies.json").at("main").at("en").at("numbers").at("currencies");
+    let codes: Vec<String> = names.entries().iter().map(|(code, _)| code.clone()).collect();
+    put(&mut texts, "currencies".to_string(), &codes.join(" "));
+    let mut tags: BTreeMap<String, String> = BTreeMap::new();
+    for (language, locales) in languages {
+        for locale in locales {
+            tags.insert(locale.clone(), format!("{language} {locale}"));
+        }
+    }
+    // A locale that CLDR holds no file for, as all its texts are those of the one before it: `en-US`, `zh-Hant-TW`.
+    for name in &world.default_content {
+        let mut base = name.clone();
+        while let Some((shorter, _)) = base.clone().rsplit_once('-') {
+            base = shorter.to_string();
+            if let Some(found) = tags.get(&base).cloned() {
+                tags.entry(name.clone()).or_insert(found);
+                break;
+            }
+        }
+    }
+    // ECMA-402 wants each tag of a language, script and region without its script too: `zh-TW`.
+    let likely = supplement(data, "likelySubtags").at("likelySubtags");
+    for (name, found) in tags.clone() {
+        let parts: Vec<&str> = name.split('-').collect();
+        if parts.len() == 3 && parts[1].len() == 4 {
+            let short = format!("{}-{}", parts[0], parts[2]);
+            let whole = likely.find(&short).or(likely.find(parts[0])).expect("a likely script").text();
+            if whole.split('-').nth(1) == Some(parts[1]) {
+                tags.entry(short).or_insert(found);
+            }
+        }
+    }
+    let names: Vec<String> = tags.keys().cloned().collect();
+    put(&mut texts, "tags".to_string(), &names.join(" "));
+    for (name, found) in &tags {
+        put(&mut texts, format!("tag/{name}"), found);
+    }
+    texts
+}
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().collect();
+    let [_, data, list, out] = arguments.as_slice() else { panic!("usage: make DATA LANGUAGES OUT") };
+    let list = std::fs::read_to_string(list).expect("LANGUAGES can be read");
+    let available = read(data, "cldr-core/availableLocales.json").at("availableLocales").at("full").texts();
+    let world = World {
+        parents: supplement(data, "parentLocales").at("parentLocales").at("parentLocale"),
+        default_content: read(data, "cldr-core/defaultContent.json").at("defaultContent").texts().into_iter().collect(),
+        cardinal: supplement(data, "plurals").at("plurals-type-cardinal"),
+        ordinal: supplement(data, "ordinals").at("plurals-type-ordinal"),
+        ranges: supplement(data, "pluralRanges").at("plurals"),
+    };
+    std::fs::create_dir_all(out).expect("OUT can be made");
+    let mut languages: Vec<(String, Vec<String>)> = Vec::new();
+    for language in list.lines() {
+        let start = format!("{language}-");
+        let locales: Vec<String> = available.iter().filter(|name| *name == language || name.starts_with(&start)).cloned().collect();
+        assert!(!locales.is_empty(), "CLDR has no {language}");
+        languages.push((language.to_string(), locales));
+    }
+    let mut total = 0;
+    for (language, locales) in &languages {
+        let texts = language_file(data, &world, locales);
+        let size = write(out, language, &texts);
+        total += size;
+        println!("{language}: {} locales, {} texts, {size} bytes", locales.len(), texts.len());
+    }
+    let size = write(out, "shared", &shared_file(data, &world, &languages));
+    println!("shared: {size} bytes");
+    println!("all: {} bytes", total + size);
+}

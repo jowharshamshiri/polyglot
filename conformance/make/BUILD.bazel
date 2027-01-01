@@ -1,0 +1,15 @@
+# Copyright 2026 The polyglot contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "make",
+    # A program for the one who makes the data. It stops at anything that it does not expect.
+    o3 = True,
+    proved = False,
+    deps = [
+        "@polyglot//:polyglot",
+        "@rattle//library/std",
+    ],
+)

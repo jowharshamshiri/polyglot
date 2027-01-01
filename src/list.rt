@@ -1,0 +1,117 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Lists, as `a, b, and c`.
+
+use crate::language::Locale;
+use crate::number::Width;
+use crate::part::{Part, PartKind, Source, push, text_of};
+use crate::pattern;
+
+/// What joins the items.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListKind {
+    /// All of them: a, b, and c.
+    And,
+    /// Any of them: a, b, or c.
+    Or,
+    /// Parts of one measure: 3 feet, 7 inches.
+    Unit,
+}
+
+/// How a language writes lists.
+#[derive(Drop, Clone)]
+pub struct ListFormat<'a> {
+    locale: Locale<'a>,
+    kind: ListKind,
+    width: Width,
+}
+
+impl<'a> ListFormat<'a> {
+    pub fn new(locale: &Locale<'a>, kind: ListKind, width: Width) -> ListFormat<'a> {
+        ListFormat { locale: locale.clone(), kind, width }
+    }
+
+    /// The items in one text.
+    pub fn format(&self, items: &[&str]) -> String {
+        text_of(&self.format_to_parts(items))
+    }
+
+    /// The same in parts: each item is one, and what stands between them is literal.
+    pub fn format_to_parts(&self, items: &[&str]) -> Vec<Part> {
+        let mut parts = Vec::new();
+        let mut index: usize = 0;
+        for &item in items {
+            index = index.saturating_add(1);
+            if index == 1 {
+                push(&mut parts, PartKind::Element, item, Source::Shared);
+                continue;
+            }
+            let name = if items.len() == 2 {
+                "two"
+            } else if index == items.len() {
+                "end"
+            } else if index == 2 {
+                "start"
+            } else {
+                "middle"
+            };
+            let found = pattern::two_places(self.pattern(name));
+            let (before, between, after) = match found {
+                Some((before, between, after, false)) => (before, between, after),
+                _ => ("", ", ", ""),
+            };
+            if !before.is_empty() {
+                let mut with = Vec::new();
+                push(&mut with, PartKind::Literal, before, Source::Shared);
+                for part in parts.as_slice() {
+                    push(&mut with, part.kind, &part.text, part.source);
+                }
+                parts = with;
+            }
+            push(&mut parts, PartKind::Literal, &self.before_word(between, item), Source::Shared);
+            push(&mut parts, PartKind::Element, item, Source::Shared);
+            push(&mut parts, PartKind::Literal, after, Source::Shared);
+        }
+        parts
+    }
+
+    fn pattern(&self, name: &str) -> &'a str {
+        let kind = match self.kind {
+            ListKind::And => "and",
+            ListKind::Or => "or",
+            ListKind::Unit => "unit",
+        };
+        self.locale.get(&["list/", kind, "/", self.width.key(), "/", name]).unwrap_or("{0}, {1}")
+    }
+
+    /// What joins two items, as it is before this one. Spanish has `e` for `y` before the sound of an i, and `u` for `o` before
+    /// that of an o; Hebrew has a hyphen after its one letter for `and` before a word in another script.
+    fn before_word(&self, between: &str, item: &str) -> String {
+        if self.locale.is_of("es") {
+            let word = item.to_lowercase();
+            let sounds_i = word.starts_with('i') || word.starts_with('í')
+                || (word.starts_with("hi") && !word.starts_with("hia") && !word.starts_with("hie"));
+            if between.ends_with(" y ") && sounds_i {
+                return replace_end(between, " y ", " e ");
+            }
+            let sounds_o = word.starts_with('o') || word.starts_with('ó') || word.starts_with("ho") || word.starts_with("hó")
+                || word.starts_with('8') || word == "11" || word.starts_with("11 ");
+            if between.ends_with(" o ") && sounds_o {
+                return replace_end(between, " o ", " u ");
+            }
+        }
+        if self.locale.is_of("he") && between.ends_with('ו') {
+            if let Some(c) = item.chars().next() {
+                if c < '\u{590}' || c > '\u{5ff}' {
+                    return crate::shared::join(&[between, "-"]);
+                }
+            }
+        }
+        String::from(between)
+    }
+}
+
+fn replace_end(text: &str, end: &str, with: &str) -> String {
+    crate::shared::join(&[text.strip_suffix(end).unwrap_or(text), with])
+}

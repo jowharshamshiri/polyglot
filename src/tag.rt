@@ -1,0 +1,558 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Language tags: Unicode locale identifiers in the syntax of BCP 47 (UTS #35, Unicode BCP 47 locale identifier).
+//!
+//! A tag is read in one pass over its parts, each of which the stage before it says how to take.
+
+use std::fmt::{self, Display, Formatter};
+
+use crate::error::TagError;
+
+/// The language, script, region and variants of a tag, or of what a tag's `t` extension transforms.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct Id {
+    /// In lowercase; `und` if none is known.
+    pub language: String,
+    /// As `Latn`, or empty.
+    pub script: String,
+    /// In uppercase, or empty.
+    pub region: String,
+    /// In lowercase and in order.
+    pub variants: Vec<String>,
+}
+
+/// How far an `Id` has been read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Language,
+    Script,
+    Region,
+    Variants,
+}
+
+/// What a part was to an `Id`.
+enum Taken {
+    Part,
+    Other,
+    Twice,
+}
+
+/// What the next part may be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Id(Place),
+    /// After a singleton that is none of the next: one part has to follow.
+    OtherStart,
+    Other,
+    /// After `u`, its attributes, after a key, and after a part of its value.
+    AttributeStart,
+    Attribute,
+    Keyword,
+    /// After `t`, within its `Id`, after a key, and after a part of its value.
+    TransformStart,
+    Transform(Place),
+    FieldStart,
+    Field,
+    /// After `x`, and after a part of what is private.
+    PrivateStart,
+    Private,
+}
+
+/// A language tag, such as `fa-IR-u-nu-latn`, in regular case and order.
+///
+/// Two tags are equal if their texts are. `Shared::canonical` gives the form that Unicode prefers.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct Tag {
+    pub(crate) id: Id,
+    pub(crate) attributes: Vec<String>,
+    /// Keys in order, each with its value, which is empty for `true`.
+    pub(crate) keywords: Vec<(String, String)>,
+    pub(crate) transform: Option<Id>,
+    pub(crate) fields: Vec<(String, String)>,
+    /// The other extensions, each from its singleton on, in order.
+    pub(crate) others: Vec<String>,
+    /// What follows `x`, or empty.
+    pub(crate) private: String,
+}
+
+/// A kind of ASCII character.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Letter,
+    Digit,
+    Either,
+}
+
+impl Kind {
+    fn has(self, byte: u8) -> bool {
+        (self != Kind::Digit && byte.is_ascii_alphabetic()) || (self != Kind::Letter && byte.is_ascii_digit())
+    }
+}
+
+/// Whether a part has from `least` to `most` characters, all of a kind.
+fn is_of(part: &str, least: usize, most: usize, kind: Kind) -> bool {
+    if part.len() < least || part.len() > most {
+        return false;
+    }
+    for &byte in part.as_bytes() {
+        if !kind.has(byte) {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn is_language(part: &str) -> bool {
+    is_of(part, 2, 8, Kind::Letter) && part.len() != 4
+}
+
+pub(crate) fn is_script(part: &str) -> bool {
+    is_of(part, 4, 4, Kind::Letter)
+}
+
+pub(crate) fn is_region(part: &str) -> bool {
+    is_of(part, 2, 2, Kind::Letter) || is_of(part, 3, 3, Kind::Digit)
+}
+
+pub(crate) fn is_variant(part: &str) -> bool {
+    is_of(part, 5, 8, Kind::Either) || (is_of(part, 4, 4, Kind::Either) && starts(part, Kind::Digit))
+}
+
+/// A part of a value, or an attribute.
+fn is_value(part: &str) -> bool {
+    is_of(part, 3, 8, Kind::Either)
+}
+
+fn starts(part: &str, kind: Kind) -> bool {
+    match part.as_bytes().first() {
+        Some(&byte) => kind.has(byte),
+        None => false,
+    }
+}
+
+fn ends(part: &str, kind: Kind) -> bool {
+    match part.as_bytes().last() {
+        Some(&byte) => kind.has(byte),
+        None => false,
+    }
+}
+
+/// A key of `u`: a letter or digit, and a letter.
+fn is_key(part: &str) -> bool {
+    is_of(part, 2, 2, Kind::Either) && ends(part, Kind::Letter)
+}
+
+/// A key of `t`: a letter and a digit.
+fn is_field(part: &str) -> bool {
+    part.len() == 2 && starts(part, Kind::Letter) && ends(part, Kind::Digit)
+}
+
+/// The first letter large and the others small.
+fn titled(part: &str) -> String {
+    let mut out = String::new();
+    for c in part.chars() {
+        out.push(if out.is_empty() { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() });
+    }
+    out
+}
+
+/// Puts a text into a list in order, unless it is there. Says whether it was put.
+pub(crate) fn insert(list: &mut Vec<String>, text: String) -> bool {
+    for other in list.as_slice() {
+        if *other == text {
+            return false;
+        }
+    }
+    list.push(text);
+    list.sort();
+    true
+}
+
+/// Puts a key into a list in order, unless it is there.
+fn insert_key(list: &mut Vec<(String, String)>, key: String, value: String) {
+    for other in list.as_slice() {
+        if other.0 == key {
+            return;
+        }
+    }
+    list.push((key, value));
+    list.sort();
+}
+
+/// Appends a part to a value.
+fn append(value: &mut String, part: &str) {
+    if !value.is_empty() {
+        value.push('-');
+    }
+    value.push_str(part);
+}
+
+impl Id {
+    pub(crate) fn new() -> Id {
+        Id { language: String::new(), script: String::new(), region: String::new(), variants: Vec::new() }
+    }
+
+    /// Takes the next part, if it can be one of these, and says how far that is.
+    fn take(&mut self, place: &mut Place, part: &str) -> Taken {
+        if *place == Place::Language {
+            if !is_language(part) {
+                return Taken::Other;
+            }
+            self.language = part.to_ascii_lowercase();
+            *place = Place::Script;
+        } else if *place == Place::Script && is_script(part) {
+            self.script = titled(part);
+            *place = Place::Region;
+        } else if *place != Place::Variants && is_region(part) {
+            self.region = part.to_ascii_uppercase();
+            *place = Place::Variants;
+        } else if is_variant(part) {
+            *place = Place::Variants;
+            if !insert(&mut self.variants, part.to_ascii_lowercase()) {
+                return Taken::Twice;
+            }
+        } else {
+            return Taken::Other;
+        }
+        Taken::Part
+    }
+
+    pub(crate) fn write(&self, out: &mut String) {
+        out.push_str(&self.language);
+        if !self.script.is_empty() {
+            out.push('-');
+            out.push_str(&self.script);
+        }
+        if !self.region.is_empty() {
+            out.push('-');
+            out.push_str(&self.region);
+        }
+        for variant in self.variants.as_slice() {
+            out.push('-');
+            out.push_str(variant);
+        }
+    }
+
+    pub(crate) fn text(&self) -> String {
+        let mut out = String::new();
+        self.write(&mut out);
+        out
+    }
+}
+
+/// The extension being read.
+#[derive(Drop)]
+struct Open {
+    key: String,
+    value: String,
+}
+
+impl Tag {
+    /// Reads a tag. Its parts stand between hyphens, in any case.
+    pub fn parse(text: &str) -> Result<Tag, TagError> {
+        let mut tag = Tag {
+            id: Id::new(),
+            attributes: Vec::new(),
+            keywords: Vec::new(),
+            transform: None,
+            fields: Vec::new(),
+            others: Vec::new(),
+            private: String::new(),
+        };
+        let mut stage = Stage::Id(Place::Language);
+        let mut open = Open { key: String::new(), value: String::new() };
+        // The `Id` of a `t` extension while it is read.
+        let mut inner = Id::new();
+        let mut singletons = String::new();
+        for part in text.split('-') {
+            if let Stage::PrivateStart | Stage::Private = stage {
+                if !is_of(part, 1, 8, Kind::Either) {
+                    return Err(TagError::Malformed);
+                }
+                append(&mut tag.private, &part.to_ascii_lowercase());
+                stage = Stage::Private;
+                continue;
+            }
+            if is_of(part, 1, 1, Kind::Either) {
+                if !tag.close(stage, &mut open, &mut inner) {
+                    return Err(TagError::Malformed);
+                }
+                let singleton = part.to_ascii_lowercase();
+                if singletons.contains(singleton.as_str()) {
+                    return Err(TagError::DuplicateExtension);
+                }
+                singletons.push_str(&singleton);
+                stage = if singleton == "u" {
+                    Stage::AttributeStart
+                } else if singleton == "t" {
+                    Stage::TransformStart
+                } else if singleton == "x" {
+                    Stage::PrivateStart
+                } else {
+                    open.value = singleton;
+                    Stage::OtherStart
+                };
+                continue;
+            }
+            match stage {
+                Stage::Id(mut place) => {
+                    match tag.id.take(&mut place, part) {
+                        Taken::Part => {}
+                        Taken::Other => return Err(TagError::Malformed),
+                        Taken::Twice => return Err(TagError::DuplicateVariant),
+                    }
+                    stage = Stage::Id(place);
+                }
+                Stage::OtherStart | Stage::Other => {
+                    if !is_of(part, 2, 8, Kind::Either) {
+                        return Err(TagError::Malformed);
+                    }
+                    append(&mut open.value, &part.to_ascii_lowercase());
+                    stage = Stage::Other;
+                }
+                Stage::AttributeStart | Stage::Attribute | Stage::Keyword => {
+                    if is_key(part) {
+                        tag.close(stage, &mut open, &mut inner);
+                        open.key = part.to_ascii_lowercase();
+                        stage = Stage::Keyword;
+                    } else if !is_value(part) {
+                        return Err(TagError::Malformed);
+                    } else if stage == Stage::Keyword {
+                        append(&mut open.value, &part.to_ascii_lowercase());
+                    } else {
+                        insert(&mut tag.attributes, part.to_ascii_lowercase());
+                        stage = Stage::Attribute;
+                    }
+                }
+                Stage::TransformStart | Stage::Transform(_) | Stage::FieldStart | Stage::Field => {
+                    if is_field(part) {
+                        if stage != Stage::TransformStart && !tag.close(stage, &mut open, &mut inner) {
+                            return Err(TagError::Malformed);
+                        }
+                        open.key = part.to_ascii_lowercase();
+                        stage = Stage::FieldStart;
+                    } else if let Stage::FieldStart | Stage::Field = stage {
+                        if !is_value(part) {
+                            return Err(TagError::Malformed);
+                        }
+                        append(&mut open.value, &part.to_ascii_lowercase());
+                        stage = Stage::Field;
+                    } else {
+                        let mut place = if let Stage::Transform(place) = stage { place } else { Place::Language };
+                        match inner.take(&mut place, part) {
+                            Taken::Part => {}
+                            Taken::Other => return Err(TagError::Malformed),
+                            Taken::Twice => return Err(TagError::DuplicateVariant),
+                        }
+                        stage = Stage::Transform(place);
+                    }
+                }
+                Stage::PrivateStart | Stage::Private => {}
+            }
+        }
+        if !tag.close(stage, &mut open, &mut inner) {
+            return Err(TagError::Malformed);
+        }
+        Ok(tag)
+    }
+
+    /// Ends what was being read. False if it may not end there.
+    fn close(&mut self, stage: Stage, open: &mut Open, inner: &mut Id) -> bool {
+        let key = std::mem::take(&mut open.key);
+        let value = std::mem::take(&mut open.value);
+        match stage {
+            Stage::Id(place) => place != Place::Language,
+            Stage::Other => {
+                insert(&mut self.others, value);
+                true
+            }
+            Stage::Attribute | Stage::Private => true,
+            Stage::Keyword => {
+                insert_key(&mut self.keywords, key, if value == "true" { String::new() } else { value });
+                true
+            }
+            Stage::Transform(_) => {
+                self.transform = Some(std::mem::replace(inner, Id::new()));
+                true
+            }
+            Stage::Field => {
+                insert_key(&mut self.fields, key, value);
+                true
+            }
+            Stage::OtherStart | Stage::AttributeStart | Stage::TransformStart | Stage::FieldStart | Stage::PrivateStart => false,
+        }
+    }
+
+    /// The language, in lowercase: `und` if the tag says none.
+    pub fn language(&self) -> &str {
+        &self.id.language
+    }
+
+    /// The script, as `Latn`.
+    pub fn script(&self) -> Option<&str> {
+        if self.id.script.is_empty() { None } else { Some(&self.id.script) }
+    }
+
+    /// The region, as `IR` or `419`.
+    pub fn region(&self) -> Option<&str> {
+        if self.id.region.is_empty() { None } else { Some(&self.id.region) }
+    }
+
+    /// The variants, in order.
+    pub fn variants(&self) -> &[String] {
+        &self.id.variants
+    }
+
+    /// The value of a key of the `u` extension: empty for a key that is there without one.
+    pub fn keyword(&self, key: &str) -> Option<&str> {
+        for entry in self.keywords.as_slice() {
+            if entry.0.as_str() == key {
+                return Some(&entry.1);
+            }
+        }
+        None
+    }
+
+    /// The keys of the `u` extension with their values, in order.
+    pub fn keywords(&self) -> &[(String, String)] {
+        &self.keywords
+    }
+
+    /// The tag with a key of the `u` extension set to a value, or without the key for None.
+    pub fn with_keyword(&self, key: &str, value: Option<&str>) -> Result<Tag, TagError> {
+        if !is_key(key) {
+            return Err(TagError::Malformed);
+        }
+        let key = key.to_ascii_lowercase();
+        let mut tag = self.clone();
+        tag.keywords = Vec::new();
+        for entry in self.keywords.as_slice() {
+            if entry.0 != key {
+                tag.keywords.push(entry.clone());
+            }
+        }
+        if let Some(value) = value {
+            let value = value.to_ascii_lowercase();
+            if !value.is_empty() {
+                for part in value.split('-') {
+                    if !is_value(part) {
+                        return Err(TagError::Malformed);
+                    }
+                }
+            }
+            insert_key(&mut tag.keywords, key, if value == "true" { String::new() } else { value });
+        }
+        Ok(tag)
+    }
+
+    /// The tag with another language.
+    pub fn with_language(&self, language: &str) -> Result<Tag, TagError> {
+        if !is_language(language) {
+            return Err(TagError::Malformed);
+        }
+        let mut tag = self.clone();
+        tag.id.language = language.to_ascii_lowercase();
+        Ok(tag)
+    }
+
+    /// The tag with another script.
+    pub fn with_script(&self, script: &str) -> Result<Tag, TagError> {
+        if !is_script(script) {
+            return Err(TagError::Malformed);
+        }
+        let mut tag = self.clone();
+        tag.id.script = titled(script);
+        Ok(tag)
+    }
+
+    /// The tag with another region.
+    pub fn with_region(&self, region: &str) -> Result<Tag, TagError> {
+        if !is_region(region) {
+            return Err(TagError::Malformed);
+        }
+        let mut tag = self.clone();
+        tag.id.region = region.to_ascii_uppercase();
+        Ok(tag)
+    }
+
+    /// The tag with these variants, which stand between hyphens, in place of its own.
+    pub fn with_variants(&self, variants: &str) -> Result<Tag, TagError> {
+        let mut tag = self.clone();
+        tag.id.variants = Vec::new();
+        for variant in variants.split('-') {
+            if !is_variant(variant) {
+                return Err(TagError::Malformed);
+            }
+            if !insert(&mut tag.id.variants, variant.to_ascii_lowercase()) {
+                return Err(TagError::DuplicateVariant);
+            }
+        }
+        Ok(tag)
+    }
+
+    /// The language, script, region and variants alone.
+    pub fn base(&self) -> Tag {
+        Tag {
+            id: self.id.clone(),
+            attributes: Vec::new(),
+            keywords: Vec::new(),
+            transform: None,
+            fields: Vec::new(),
+            others: Vec::new(),
+            private: String::new(),
+        }
+    }
+
+    /// The text of the tag.
+    pub fn text(&self) -> String {
+        let mut transform = String::new();
+        if let Some(id) = &self.transform {
+            transform.push('-');
+            transform.push_str(&id.text().to_ascii_lowercase());
+        }
+        write_entries(&self.fields, &mut transform);
+        let mut unicode = String::new();
+        for attribute in self.attributes.as_slice() {
+            unicode.push('-');
+            unicode.push_str(attribute);
+        }
+        write_entries(&self.keywords, &mut unicode);
+        let mut extensions = self.others.clone();
+        if !transform.is_empty() {
+            transform.insert(0, 't');
+            insert(&mut extensions, transform);
+        }
+        if !unicode.is_empty() {
+            unicode.insert(0, 'u');
+            insert(&mut extensions, unicode);
+        }
+        let mut out = self.id.text();
+        for extension in extensions.as_slice() {
+            out.push('-');
+            out.push_str(extension);
+        }
+        if !self.private.is_empty() {
+            out.push_str("-x-");
+            out.push_str(&self.private);
+        }
+        out
+    }
+}
+
+fn write_entries(entries: &[(String, String)], out: &mut String) {
+    for entry in entries {
+        out.push('-');
+        out.push_str(&entry.0);
+        if !entry.1.is_empty() {
+            out.push('-');
+            out.push_str(&entry.1);
+        }
+    }
+}
+
+impl Display for Tag {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text())
+    }
+}

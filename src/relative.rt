@@ -1,0 +1,110 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Times from now, as `in 3 days` and `yesterday`.
+
+use crate::decimal::{Decimal, Kind};
+use crate::language::Locale;
+use crate::number::{NumberFormat, Width};
+use crate::part::{Part, PartKind, Source, push, text_of};
+use crate::plural::PluralKind;
+use crate::shared::join;
+
+/// What a time is counted in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeUnit {
+    Year,
+    Quarter,
+    Month,
+    Week,
+    Day,
+    Hour,
+    Minute,
+    Second,
+}
+
+impl TimeUnit {
+    /// Its name, as `day`.
+    pub fn name(self) -> &'static str {
+        match self {
+            TimeUnit::Year => "year",
+            TimeUnit::Quarter => "quarter",
+            TimeUnit::Month => "month",
+            TimeUnit::Week => "week",
+            TimeUnit::Day => "day",
+            TimeUnit::Hour => "hour",
+            TimeUnit::Minute => "minute",
+            TimeUnit::Second => "second",
+        }
+    }
+}
+
+/// How a language writes times from now.
+#[derive(Drop, Clone)]
+pub struct RelativeFormat<'a> {
+    locale: Locale<'a>,
+    numbers: NumberFormat<'a>,
+    width: Width,
+    has_words: bool,
+}
+
+impl<'a> RelativeFormat<'a> {
+    /// With `has_words`, a time that the language has a word for is written by it, as `yesterday` for a day ago. `numbers` is how
+    /// the numbers are written.
+    pub fn new(locale: &Locale<'a>, numbers: NumberFormat<'a>, width: Width, has_words: bool) -> RelativeFormat<'a> {
+        RelativeFormat { locale: locale.clone(), numbers, width, has_words }
+    }
+
+    /// The time that is `value` units from now: one below 0, or -0, is past.
+    pub fn format(&self, value: &Decimal, unit: TimeUnit) -> String {
+        text_of(&self.format_to_parts(value, unit))
+    }
+
+    /// The same in parts: those of the number, and literals.
+    pub fn format_to_parts(&self, value: &Decimal, unit: TimeUnit) -> Vec<Part> {
+        let start = join(&["relative/", self.width.key(), "/", unit.name(), "/"]);
+        let mut parts = Vec::new();
+        if let (true, Some(name)) = (self.has_words, word_key(value)) {
+            if let Some(text) = self.locale.get(&[&start, name]) {
+                push(&mut parts, PartKind::Literal, text, Source::Shared);
+                return parts;
+            }
+        }
+        let start = join(&[&start, if value.is_negative() { "past/" } else { "future/" }]);
+        let mut value = value.clone();
+        value.negative = false;
+        let form = self.numbers.plural(PluralKind::Cardinal, &value);
+        let found = self.locale.get(&[&start, form.name()]).or(self.locale.get(&[&start, "other"]));
+        let number = self.numbers.format_to_parts(&value);
+        let Some((before, after)) = found.unwrap_or("{0}").split_once("{0}") else {
+            push(&mut parts, PartKind::Literal, found.unwrap_or(""), Source::Shared);
+            return parts;
+        };
+        push(&mut parts, PartKind::Literal, before, Source::Shared);
+        for part in number.as_slice() {
+            push(&mut parts, part.kind, &part.text, part.source);
+        }
+        push(&mut parts, PartKind::Literal, after, Source::Shared);
+        parts
+    }
+}
+
+/// The name of a whole number from -2 to 2, for which there can be a word.
+fn word_key(value: &Decimal) -> Option<&'static str> {
+    if value.kind != Kind::Finite {
+        return None;
+    }
+    if value.is_zero() {
+        return Some("0");
+    }
+    if value.digits.len() != 1 || value.point != 1 {
+        return None;
+    }
+    match (value.digits.first(), value.negative) {
+        (Some(1), true) => Some("-1"),
+        (Some(1), false) => Some("1"),
+        (Some(2), true) => Some("-2"),
+        (Some(2), false) => Some("2"),
+        _ => None,
+    }
+}

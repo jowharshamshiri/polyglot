@@ -1,0 +1,15 @@
+# Copyright 2027 The polyglot contributors
+# SPDX-License-Identifier: Apache-2.0
+
+module(
+    name = "conformance",
+)
+
+# tools/bazel.sh says where the toolchain's Rattle is.
+bazel_dep(name = "rattle", version = "0.33.440")
+
+bazel_dep(name = "can.polyglot", repo_name = "polyglot")
+local_path_override(
+    module_name = "can.polyglot",
+    path = "..",
+)

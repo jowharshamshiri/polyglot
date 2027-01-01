@@ -1,0 +1,166 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The parts of a formatted text, so that each can be shown in its own way.
+
+use std::fmt::{self, Display, Formatter};
+
+/// What a part of a text is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartKind {
+    /// Text of the pattern.
+    Literal,
+    /// Digits before the decimal sign, those of one group.
+    Integer,
+    /// The sign between groups of digits.
+    Group,
+    /// The decimal sign.
+    Decimal,
+    /// The digits after the decimal sign.
+    Fraction,
+    MinusSign,
+    PlusSign,
+    ApproximatelySign,
+    PercentSign,
+    /// The symbol, code or name of a currency.
+    Currency,
+    Unit,
+    /// What a compact form writes for thousands, millions and so on.
+    Compact,
+    /// What stands before the exponent, as `E`.
+    ExponentSeparator,
+    ExponentMinusSign,
+    ExponentInteger,
+    /// What is written for no number.
+    NotANumber,
+    Infinity,
+    /// An item of a list.
+    Element,
+}
+
+impl PartKind {
+    /// Its name in ECMA-402, as `minusSign`.
+    pub fn name(self) -> &'static str {
+        match self {
+            PartKind::Literal => "literal",
+            PartKind::Integer => "integer",
+            PartKind::Group => "group",
+            PartKind::Decimal => "decimal",
+            PartKind::Fraction => "fraction",
+            PartKind::MinusSign => "minusSign",
+            PartKind::PlusSign => "plusSign",
+            PartKind::ApproximatelySign => "approximatelySign",
+            PartKind::PercentSign => "percentSign",
+            PartKind::Currency => "currency",
+            PartKind::Unit => "unit",
+            PartKind::Compact => "compact",
+            PartKind::ExponentSeparator => "exponentSeparator",
+            PartKind::ExponentMinusSign => "exponentMinusSign",
+            PartKind::ExponentInteger => "exponentInteger",
+            PartKind::NotANumber => "nan",
+            PartKind::Infinity => "infinity",
+            PartKind::Element => "element",
+        }
+    }
+}
+
+/// Which number of a range a part belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Start,
+    End,
+    /// Both, or neither. Every part of a text that is no range has this source.
+    Shared,
+}
+
+/// A part of a formatted text.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub kind: PartKind,
+    pub text: String,
+    pub source: Source,
+}
+
+impl Display for Part {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+/// The text of the parts together.
+pub fn text_of(parts: &[Part]) -> String {
+    let mut out = String::new();
+    for part in parts {
+        out.push_str(&part.text);
+    }
+    out
+}
+
+/// Appends a text to parts, to the last of them if that is of the same kind and source.
+pub(crate) fn push(parts: &mut Vec<Part>, kind: PartKind, text: &str, source: Source) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = parts.last_mut() {
+        if last.kind == kind && last.source == source && kind != PartKind::Element {
+            last.text.push_str(text);
+            return;
+        }
+    }
+    parts.push(Part { kind, text: String::from(text), source });
+}
+
+/// Whether a character is a space or only says in which direction the text runs.
+fn is_around(c: char) -> bool {
+    c.is_whitespace() || c == '\u{61c}' || c == '\u{200e}' || c == '\u{200f}'
+}
+
+/// The parts with what stands at the ends of each, spaces and marks of direction, as literals beside it. A group sign may be
+/// a space itself.
+pub(crate) fn tidy(parts: &[Part]) -> Vec<Part> {
+    let mut out = Vec::new();
+    for part in parts {
+        if part.kind == PartKind::Literal || part.kind == PartKind::Group || part.kind == PartKind::Element {
+            push(&mut out, part.kind, &part.text, part.source);
+            continue;
+        }
+        let inner = part.text.trim_matches(is_around);
+        if inner.is_empty() {
+            push(&mut out, PartKind::Literal, &part.text, part.source);
+            continue;
+        }
+        if let Some((before, after)) = part.text.split_once(inner) {
+            push(&mut out, PartKind::Literal, before, part.source);
+            out.push(Part { kind: part.kind, text: String::from(inner), source: part.source });
+            push(&mut out, PartKind::Literal, after, part.source);
+        }
+    }
+    out
+}
+
+/// A tidy range with the marks and spaces at its sign, which belonged to one of the numbers, as part of the sign.
+pub(crate) fn gather(parts: &[Part]) -> Vec<Part> {
+    let mut out: Vec<Part> = Vec::new();
+    let mut is_past = false;
+    let mut last: Option<Part> = None;
+    for part in parts {
+        let mut part = part.clone();
+        if let Some(before) = last.take() {
+            let is_literal = before.kind == PartKind::Literal && part.kind == PartKind::Literal;
+            if is_literal && !is_past && before.source != part.source {
+                part.text.insert_str(0, &before.text);
+                part.source = Source::Shared;
+            } else {
+                out.push(before);
+            }
+        }
+        if part.source == Source::End && part.kind != PartKind::Literal {
+            is_past = true;
+        }
+        last = Some(part);
+    }
+    if let Some(part) = last {
+        out.push(part);
+    }
+    out
+}

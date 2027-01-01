@@ -1,0 +1,105 @@
+// Copyright 2027 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that proves of itself that it does nothing but allocate (`specs/Allows.antt`), and calls all of polyglot. Its proof
+//! fails if polyglot does not say the same of its own functions.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use polyglot::{
+    CurrencyDisplay, DataError, Decimal, Found, Grouping, Language, ListFormat, ListKind, Locale, MAX_DIGITS, MAX_EXPONENT, Notation,
+    NumberFormat, Part, PartKind, Plural, PluralKind, Precision, Priority, RelativeFormat, RoundingMode, Shared, SignDisplay, Style, Table,
+    Tag, TagError, TimeUnit, UNITS, Width, text_of, write,
+};
+
+pub fn file(entries: &[(&str, &str)]) -> Option<Vec<u8>> {
+    write(entries)
+}
+
+pub fn text(bytes: Vec<u8>, key: &str) -> Result<String, DataError> {
+    let table = Table::read(bytes)?;
+    Ok(String::from(table.get(key).unwrap_or("")))
+}
+
+pub fn told(error: DataError, other: TagError) -> (String, String) {
+    (error.to_string(), other.to_string())
+}
+
+pub fn tags(shared: &Shared, text: &str) -> Result<Vec<String>, TagError> {
+    let tag = Tag::parse(text)?;
+    let mut out = Vec::new();
+    out.push(shared.canonical(&tag).text());
+    out.push(shared.maximized(&tag).to_string());
+    out.push(shared.minimized(&tag).text());
+    out.push(tag.with_keyword("nu", Some("latn"))?.text());
+    out.push(tag.with_language("fa")?.with_script("Arab")?.with_region("IR")?.with_variants("fonipa")?.base().text());
+    out.push(String::from(tag.language()));
+    out.push(String::from(tag.script().unwrap_or("")));
+    out.push(String::from(tag.region().unwrap_or("")));
+    out.push(String::from(tag.keyword("nu").unwrap_or("")));
+    Ok(out)
+}
+
+pub fn counts(shared: &Shared, tag: &Tag) -> usize {
+    let mut count = tag.variants().len().saturating_add(tag.keywords().len()).saturating_add(shared.version().len());
+    count = count.saturating_add(shared.tags().len()).saturating_add(shared.currencies().len());
+    count = count.saturating_add(shared.numbering_systems().len()).saturating_add(shared.digits("latn").unwrap_or("").len());
+    count.saturating_add(shared.currency_digits("EUR") as usize).saturating_add(UNITS.len()).saturating_add(MAX_DIGITS as usize)
+}
+
+pub fn found(shared: &Shared, tag: &Tag) -> Option<Found> {
+    shared.find(tag)
+}
+
+pub fn read(shared: Vec<u8>, language: Vec<u8>) -> Result<(Shared, Language), DataError> {
+    Ok((Shared::read(shared)?, Language::read(language)?))
+}
+
+pub fn locale<'a>(language: &'a Language, name: &str) -> Option<Locale<'a>> {
+    let locale = language.locale(name)?;
+    if locale.name().len() == locale.numbering_system().len() { None } else { Some(locale) }
+}
+
+pub fn decimal(text: &str, value: f64) -> Decimal {
+    match Decimal::parse(text) {
+        Some(number) if !number.is_negative() && !number.is_zero() && MAX_EXPONENT > 0 => number,
+        _ => Decimal::from_f64(value),
+    }
+}
+
+pub fn numbers(locale: &Locale<'_>, shared: &Shared, start: &Decimal, end: &Decimal) -> Vec<String> {
+    let style = Style::Currency { code: String::from("EUR"), display: CurrencyDisplay::Symbol, is_accounting: true };
+    let format = NumberFormat::new(locale, shared)
+        .numbering_system("latn")
+        .style(style)
+        .notation(Notation::CompactShort)
+        .sign(SignDisplay::ExceptZero)
+        .grouping(Grouping::MinTwo)
+        .precision(Precision { priority: Priority::LessPrecision, mode: RoundingMode::HalfEven, ..Precision::compact() });
+    let mut out = Vec::new();
+    out.push(format.format(start));
+    out.push(format.format_range(start, end));
+    out.push(text_of(&format.format_to_parts(end)));
+    out.push(String::from(format.plural(PluralKind::Ordinal, start).name()));
+    out.push(String::from(format.plural_of_range(PluralKind::Cardinal, start, end).name()));
+    let parts: Vec<Part> = NumberFormat::new(locale, shared).precision(Precision::new()).format_range_to_parts(start, end);
+    for part in parts.as_slice() {
+        if part.kind != PartKind::Literal {
+            out.push(part.to_string());
+            out.push(String::from(part.kind.name()));
+        }
+    }
+    for plural in format.plurals(PluralKind::Cardinal).as_slice() {
+        if *plural != Plural::Other {
+            out.push(String::from(plural.name()));
+        }
+    }
+    out
+}
+
+pub fn words(locale: &Locale<'_>, shared: &Shared, value: &Decimal, items: &[&str]) -> (String, usize, String, usize) {
+    let list = ListFormat::new(locale, ListKind::And, Width::Long);
+    let times = RelativeFormat::new(locale, NumberFormat::new(locale, shared), Width::Short, true);
+    (list.format(items), list.format_to_parts(items).len(), times.format(value, TimeUnit::Day), times.format_to_parts(value, TimeUnit::Week).len())
+}

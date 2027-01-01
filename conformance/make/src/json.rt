@@ -1,0 +1,135 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! JSON, as far as CLDR's files have it.
+
+use std::iter::Peekable;
+use std::str::Chars;
+
+#[derive(Clone, Debug)]
+pub enum Json {
+    /// A text, or a number, `true`, `false` or `null` as it is written.
+    Text(String),
+    List(Vec<Json>),
+    /// In the order of the file.
+    Map(Vec<(String, Json)>),
+}
+
+impl Json {
+    pub fn parse(text: &str) -> Option<Json> {
+        let mut rest = text.chars().peekable();
+        let value = value(&mut rest)?;
+        space(&mut rest);
+        if rest.next().is_none() { Some(value) } else { None }
+    }
+
+    pub fn find(&self, key: &str) -> Option<&Json> {
+        let Json::Map(entries) = self else { return None };
+        entries.iter().find(|entry| entry.0 == key).map(|entry| &entry.1)
+    }
+
+    /// What a key has, which has to be there.
+    pub fn at(&self, key: &str) -> Json {
+        self.find(key).unwrap_or_else(|| panic!("there is no {key}")).clone()
+    }
+
+    pub fn entries(&self) -> &[(String, Json)] {
+        let Json::Map(entries) = self else { panic!("{self:?} is no map") };
+        entries
+    }
+
+    pub fn text(&self) -> String {
+        let Json::Text(text) = self else { panic!("{self:?} is no text") };
+        text.clone()
+    }
+
+    pub fn texts(&self) -> Vec<String> {
+        let Json::List(items) = self else { panic!("{self:?} is no list") };
+        items.iter().map(|item| item.text()).collect()
+    }
+}
+
+fn space(rest: &mut Peekable<Chars<'_>>) {
+    while rest.peek().map_or(false, |c| c.is_ascii_whitespace()) {
+        rest.next();
+    }
+}
+
+fn string(rest: &mut Peekable<Chars<'_>>) -> Option<String> {
+    let mut units: Vec<u16> = Vec::new();
+    loop {
+        match rest.next()? {
+            '"' => return String::from_utf16(&units).ok(),
+            '\\' => match rest.next()? {
+                'n' => units.push(10),
+                't' => units.push(9),
+                'r' => units.push(13),
+                'b' => units.push(8),
+                'f' => units.push(12),
+                'u' => {
+                    let mut unit = 0;
+                    for _ in 0..4 {
+                        unit = unit * 16 + rest.next()?.to_digit(16)? as u16;
+                    }
+                    units.push(unit);
+                }
+                c => units.push(c as u16),
+            },
+            c => units.extend_from_slice(c.encode_utf16(&mut [0; 2])),
+        }
+    }
+}
+
+fn value(rest: &mut Peekable<Chars<'_>>) -> Option<Json> {
+    space(rest);
+    match *rest.peek()? {
+        '"' => {
+            rest.next();
+            Some(Json::Text(string(rest)?))
+        }
+        '{' => {
+            rest.next();
+            let mut entries = Vec::new();
+            loop {
+                space(rest);
+                match rest.next()? {
+                    '}' => return Some(Json::Map(entries)),
+                    ',' => {}
+                    '"' => {
+                        let key = string(rest)?;
+                        space(rest);
+                        if rest.next()? != ':' {
+                            return None;
+                        }
+                        entries.push((key, value(rest)?));
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        '[' => {
+            rest.next();
+            let mut items = Vec::new();
+            loop {
+                space(rest);
+                match *rest.peek()? {
+                    ']' => {
+                        rest.next();
+                        return Some(Json::List(items));
+                    }
+                    ',' => {
+                        rest.next();
+                    }
+                    _ => items.push(value(rest)?),
+                }
+            }
+        }
+        _ => {
+            let mut text = String::new();
+            while rest.peek().map_or(false, |c| c.is_ascii_alphanumeric() || "+-.".contains(*c)) {
+                text.push(rest.next()?);
+            }
+            if text.is_empty() { None } else { Some(Json::Text(text)) }
+        }
+    }
+}

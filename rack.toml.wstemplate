@@ -1,0 +1,11 @@
+schema = 1
+name = "polyglot"
+kind = "lib"
+version = "{{ project.version }}"
+toolchain = "0.33.440"
+const-eval = true
+description = "Numbers, currencies, units, plurals, lists and relative times as the world's languages write them, with language tags, by Unicode CLDR"
+homepage = "https://github.com/jowharshamshiri/polyglot"
+license = "Apache-2.0"
+
+[dependencies]

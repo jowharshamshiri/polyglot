@@ -1,0 +1,828 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Numbers: plain, as a percentage, with a currency or with a unit; whole, compact or with an exponent.
+//!
+//! A number is rounded first, and then put together from the inside: its digits, the exponent, the affixes of its pattern with
+//! sign, currency and compact text, and around them the unit or the name of the currency.
+
+use crate::decimal::{Decimal, Kind, RoundingMode};
+use crate::language::Locale;
+use crate::part::{Part, PartKind, Source, gather, push, text_of, tidy};
+use crate::pattern;
+use crate::plural::{self, Plural, PluralKind, Written};
+use crate::shared::{Shared, join};
+
+/// How long a name is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Width {
+    /// As `kilometers`.
+    Long,
+    /// As `km`.
+    Short,
+    /// As `km` too, and shorter than `Short` where the language can, as `5°` for `5°C`.
+    Narrow,
+}
+
+impl Width {
+    /// Its name in keys.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Width::Long => "long",
+            Width::Short => "short",
+            Width::Narrow => "narrow",
+        }
+    }
+}
+
+/// How a currency is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CurrencyDisplay {
+    /// As `US$` or `$`, whichever the language has for it.
+    Symbol,
+    /// As `$`, even if other currencies have that too.
+    NarrowSymbol,
+    /// As `USD`.
+    Code,
+    /// As `US dollars`.
+    Name,
+}
+
+/// What a number counts.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub enum Style {
+    Plain,
+    /// In hundredths: 0.5 is `50%`.
+    Percent,
+    Currency {
+        /// Three letters, as `EUR`.
+        code: String,
+        display: CurrencyDisplay,
+        /// Whether a negative sum may stand in parentheses.
+        is_accounting: bool,
+    },
+    Unit {
+        /// One of `UNITS`, or two with `-per-` between them.
+        unit: String,
+        width: Width,
+    },
+}
+
+/// How large and small numbers are shortened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notation {
+    Standard,
+    /// As `1.2E4`.
+    Scientific,
+    /// As `12E3`: the exponent is a multiple of 3.
+    Engineering,
+    /// As `12K`.
+    CompactShort,
+    /// As `12 thousand`.
+    CompactLong,
+}
+
+/// When a number has a sign.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignDisplay {
+    /// For negative numbers, -0 among them.
+    Auto,
+    Always,
+    Never,
+    /// Always, but for 0.
+    ExceptZero,
+    /// For negative numbers other than 0.
+    Negative,
+}
+
+/// When digits are grouped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grouping {
+    /// As the language does: Polish does not group 1234.
+    Auto,
+    Always,
+    /// As `Auto`, and only if the first group would have two digits.
+    MinTwo,
+    Never,
+}
+
+/// Which rule counts when there are digits after the decimal sign and significant digits to keep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    /// That of the significant digits.
+    Significant,
+    /// The one that keeps more.
+    MorePrecision,
+    /// The one that keeps less.
+    LessPrecision,
+}
+
+/// How a number is rounded, and how many digits are written at least. `Precision::new()` keeps at most three digits after the
+/// decimal sign.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Precision {
+    /// The fewest digits before the decimal sign.
+    pub integer: u32,
+    /// The fewest digits after the decimal sign, and the most.
+    pub fraction: (u32, u32),
+    /// The fewest significant digits, and the most.
+    pub significant: Option<(u32, u32)>,
+    pub priority: Priority,
+    /// The last digit kept is a multiple of this.
+    pub increment: u32,
+    pub mode: RoundingMode,
+    /// Whether a whole number has no zeros after it.
+    pub strips_zeros: bool,
+}
+
+impl Precision {
+    pub fn new() -> Precision {
+        Precision {
+            integer: 1,
+            fraction: (0, 3),
+            significant: None,
+            priority: Priority::Significant,
+            increment: 1,
+            mode: RoundingMode::HalfExpand,
+            strips_zeros: false,
+        }
+    }
+
+    /// What ECMA-402 gives a compact number: two significant digits, or all that stand before the decimal sign.
+    pub fn compact() -> Precision {
+        Precision {
+            fraction: (0, 0),
+            significant: Some((1, 2)),
+            priority: Priority::MorePrecision,
+            ..Precision::new()
+        }
+    }
+}
+
+/// The most digits that `Precision` asks for: more are taken as this many.
+pub const MAX_DIGITS: u32 = 1_000;
+
+/// The highest power of ten that a language has a compact form of its own for: Japanese, 10,000,000,000,000,000,000.
+const MAX_POWER: i32 = 19;
+
+/// The units there are names for. Two of them can stand together, as `kilometer-per-hour`.
+pub const UNITS: [&str; 45] = [
+    "acre", "bit", "byte", "celsius", "centimeter", "day", "degree", "fahrenheit", "fluid-ounce", "foot", "gallon", "gigabit",
+    "gigabyte", "gram", "hectare", "hour", "inch", "kilobit", "kilobyte", "kilogram", "kilometer", "liter", "megabit",
+    "megabyte", "meter", "microsecond", "mile", "mile-scandinavian", "milliliter", "millimeter", "millisecond", "minute",
+    "month", "nanosecond", "ounce", "percent", "petabyte", "pound", "second", "stone", "terabit", "terabyte", "week", "yard",
+    "year",
+];
+
+/// How a language writes numbers.
+#[derive(Drop, Clone)]
+pub struct NumberFormat<'a> {
+    locale: Locale<'a>,
+    shared: &'a Shared,
+    system: String,
+    digits: Vec<String>,
+    style: Style,
+    notation: Notation,
+    sign: SignDisplay,
+    grouping: Grouping,
+    precision: Precision,
+}
+
+/// A number, rounded, with what its text depends on.
+#[derive(Drop, PartialEq, Eq)]
+struct Shaped {
+    number: Decimal,
+    /// The fewest digits after the decimal sign.
+    fraction: u32,
+    exponent: i32,
+    /// The pattern of a compact form that has a text of its own.
+    compact: Option<String>,
+    written: Written,
+}
+
+/// A number put together, before its parts are joined.
+#[derive(Drop)]
+struct Built {
+    before: Vec<Part>,
+    /// The digits, and the exponent.
+    number: Vec<Part>,
+    inner: Vec<Part>,
+    after: Vec<Part>,
+}
+
+impl<'a> NumberFormat<'a> {
+    /// Plain numbers, in the numbering system of the locale.
+    pub fn new(locale: &Locale<'a>, shared: &'a Shared) -> NumberFormat<'a> {
+        let format = NumberFormat {
+            locale: locale.clone(),
+            shared,
+            system: String::from("latn"),
+            digits: digits_of("0123456789"),
+            style: Style::Plain,
+            notation: Notation::Standard,
+            sign: SignDisplay::Auto,
+            grouping: Grouping::Auto,
+            precision: Precision::new(),
+        };
+        format.numbering_system(locale.numbering_system())
+    }
+
+    /// The same with another numbering system. One that is not in `Shared::numbering_systems` changes nothing.
+    pub fn numbering_system(mut self, system: &str) -> NumberFormat<'a> {
+        if let Some(digits) = self.shared.digits(system) {
+            self.digits = digits_of(digits);
+            self.system = String::from(system);
+        }
+        self
+    }
+
+    /// The same for what the numbers count. It does not change the precision: most currencies want
+    /// `Shared::currency_digits` after the decimal sign.
+    pub fn style(mut self, style: Style) -> NumberFormat<'a> {
+        self.style = style;
+        self
+    }
+
+    pub fn notation(mut self, notation: Notation) -> NumberFormat<'a> {
+        self.notation = notation;
+        self
+    }
+
+    pub fn sign(mut self, sign: SignDisplay) -> NumberFormat<'a> {
+        self.sign = sign;
+        self
+    }
+
+    pub fn grouping(mut self, grouping: Grouping) -> NumberFormat<'a> {
+        self.grouping = grouping;
+        self
+    }
+
+    pub fn precision(mut self, precision: Precision) -> NumberFormat<'a> {
+        self.precision = precision;
+        self
+    }
+
+    /// The number as the language writes it.
+    pub fn format(&self, number: &Decimal) -> String {
+        text_of(&self.format_to_parts(number))
+    }
+
+    /// The same in parts.
+    pub fn format_to_parts(&self, number: &Decimal) -> Vec<Part> {
+        let shaped = self.shaped(number);
+        let form = self.form(&shaped);
+        let built = self.built(&shaped, self.sign_of(&shaped), Source::Shared);
+        let mut parts = Vec::new();
+        for list in [&built.before, &built.number, &built.inner, &built.after] {
+            add(&mut parts, list);
+        }
+        tidy(&self.surrounded(parts, form, Source::Shared))
+    }
+
+    /// The form that a word beside the number has, as the number is written.
+    pub fn plural(&self, kind: PluralKind, number: &Decimal) -> Plural {
+        plural::select(&self.locale, kind, &self.shaped(number).written)
+    }
+
+    /// The forms that the language has, in the order of `Plural`.
+    pub fn plurals(&self, kind: PluralKind) -> Vec<Plural> {
+        plural::forms(&self.locale, kind)
+    }
+
+    /// The form that a word beside a range of numbers has.
+    pub fn plural_of_range(&self, kind: PluralKind, start: &Decimal, end: &Decimal) -> Plural {
+        plural::select_range(&self.locale, self.plural(kind, start), self.plural(kind, end))
+    }
+
+    /// The range from one number to another. Two numbers that are written alike give one, with a sign that it is about right.
+    pub fn format_range(&self, start: &Decimal, end: &Decimal) -> String {
+        text_of(&self.format_range_to_parts(start, end))
+    }
+
+    /// The same in parts, each with the number that it belongs to.
+    pub fn format_range_to_parts(&self, start: &Decimal, end: &Decimal) -> Vec<Part> {
+        let first = self.shaped(start);
+        let last = self.shaped(end);
+        let mut parts = Vec::new();
+        if first == last {
+            let form = self.form(&first);
+            let sign = join(&["~", self.sign_of(&first)]);
+            let built = self.built(&first, &sign, Source::Shared);
+            for list in [&built.before, &built.number, &built.inner, &built.after] {
+                add(&mut parts, list);
+            }
+            return tidy(&self.surrounded(parts, form, Source::Shared));
+        }
+        let form = plural::select_range(&self.locale, self.form(&first), self.form(&last));
+        let one = self.built(&first, self.sign_of(&first), Source::Start);
+        let other = self.built(&last, self.sign_of(&last), Source::End);
+        // What both have alike stands once, if it is longer than a character. A sign of one character, as `$`, stands twice.
+        let length = length_of(&one.before).saturating_add(length_of(&one.after));
+        let is_once = length > 1 && is_alike(&one.before, &other.before) && is_alike(&one.after, &other.after);
+        let is_apart = (!is_once && length > 0) || length_of(&one.inner) > 0;
+        let between = self.locale.get(&["pattern/", &self.system, "/range"]).or(self.locale.get(&["pattern/latn/range"]));
+        let between = match pattern::two_places(between.unwrap_or("{0}–{1}")) {
+            Some((_, between, _, _)) => between,
+            None => "–",
+        };
+        add_from(&mut parts, &one.before, if is_once { Source::Shared } else { Source::Start });
+        add(&mut parts, &one.number);
+        add(&mut parts, &one.inner);
+        if !is_once {
+            add(&mut parts, &one.after);
+        }
+        if is_apart && !between.starts_with(char::is_whitespace) {
+            push(&mut parts, PartKind::Literal, " ", Source::Shared);
+        }
+        push(&mut parts, PartKind::Literal, between, Source::Shared);
+        if is_apart && !between.ends_with(char::is_whitespace) {
+            push(&mut parts, PartKind::Literal, " ", Source::Shared);
+        }
+        if !is_once {
+            add(&mut parts, &other.before);
+        }
+        add(&mut parts, &other.number);
+        add(&mut parts, &other.inner);
+        add_from(&mut parts, &other.after, if is_once { Source::Shared } else { Source::End });
+        gather(&tidy(&self.surrounded(parts, form, Source::Shared)))
+    }
+
+    /// The form that a word beside a number has.
+    fn form(&self, shaped: &Shaped) -> Plural {
+        plural::select(&self.locale, PluralKind::Cardinal, &shaped.written)
+    }
+
+    /// Rounds a number, and gives the fewest digits to write after its decimal sign.
+    fn rounded(&self, number: &Decimal) -> (Decimal, u32) {
+        let precision = &self.precision;
+        let most = precision.fraction.1.min(MAX_DIGITS);
+        let place = 0i32.saturating_sub_unsigned(most);
+        let mut fraction = precision.fraction.0.min(most);
+        let mut out = None;
+        if let Some((least, most)) = precision.significant {
+            let most = most.min(MAX_DIGITS).max(1);
+            let first = if number.is_zero() { 0 } else { number.point.saturating_sub(1) };
+            let rounded = number.rounded(first.saturating_sub_unsigned(most).saturating_add(1), 1, precision.mode);
+            // Rounding can add a digit: 9.995 to three is 10.0, whose last place is a higher one.
+            let first = if rounded.is_zero() { 0 } else { rounded.point.saturating_sub(1) };
+            let is_fraction_finer = place < first.saturating_sub_unsigned(most).saturating_add(1);
+            let is_kept = match precision.priority {
+                Priority::Significant => true,
+                Priority::MorePrecision => !is_fraction_finer,
+                Priority::LessPrecision => is_fraction_finer,
+            };
+            if is_kept {
+                let least: i32 = least.min(most).try_into().unwrap_or(0);
+                fraction = least.saturating_sub(first).saturating_sub(1).try_into().unwrap_or(0);
+                out = Some(rounded);
+            }
+        }
+        let out = match out {
+            Some(out) => out,
+            None => number.rounded(place, precision.increment, precision.mode),
+        };
+        if precision.strips_zeros && out.last_place() >= 0 {
+            fraction = 0;
+        }
+        (out, fraction)
+    }
+
+    /// The compact pattern for numbers whose first digit stands for ten to a power, and that power, which is a lower one for
+    /// numbers larger than the language has words for. `form` is the name of a form of words, or `1` for exactly one.
+    fn compact_pattern(&self, magnitude: i32, form: &str) -> Option<(i32, &'a str)> {
+        for power in (3..=magnitude.min(MAX_POWER)).rev() {
+            if let Some(text) = self.compact_pattern_at(power, form) {
+                return Some((power, text));
+            }
+        }
+        None
+    }
+
+    fn compact_pattern_at(&self, power: i32, form: &str) -> Option<&'a str> {
+        let power = power.to_string();
+        let mut width = if self.notation == Notation::CompactLong { "long/" } else { "short/" };
+        if let Style::Currency { display, .. } = &self.style {
+            if *display != CurrencyDisplay::Name {
+                // There are no long ones with a currency.
+                width = "currency/";
+            }
+        }
+        for system in [self.system.as_str(), "latn"] {
+            let start = join(&["compact/", system, "/", width, &power, "/"]);
+            if let Some(text) = self.locale.get(&[&start, form]).or(self.locale.get(&[&start, "other"])) {
+                return Some(text);
+            }
+        }
+        None
+    }
+
+    /// The power of ten that is left out of a number whose first digit stands for ten to the power `magnitude`.
+    fn exponent(&self, magnitude: i32) -> i32 {
+        match self.notation {
+            Notation::Standard => 0,
+            Notation::Scientific => magnitude,
+            Notation::Engineering => magnitude.div_euclid(3).saturating_mul(3),
+            Notation::CompactShort | Notation::CompactLong => match self.compact_pattern(magnitude, "other") {
+                // `0` alone says that the number is written whole.
+                Some((_, "0")) | None => 0,
+                Some((power, text)) => power.saturating_add(1).saturating_sub(pattern::zeros(text)),
+            },
+        }
+    }
+
+    fn shaped(&self, number: &Decimal) -> Shaped {
+        let number = if self.style == Style::Percent { number.scaled(2) } else { number.clone() };
+        if number.kind != Kind::Finite {
+            let written = Written::new(&number, 0, 0);
+            return Shaped { number, fraction: 0, exponent: 0, compact: None, written };
+        }
+        let magnitude = if number.is_zero() { 0 } else { number.point.saturating_sub(1) };
+        let mut exponent = self.exponent(magnitude);
+        let (mut rounded, mut fraction) = self.rounded(&number.scaled(0i32.saturating_sub(exponent)));
+        let mut reached = magnitude;
+        if !rounded.is_zero() {
+            // Rounding can add a digit: 999,999 becomes `1M` and not `1000K`.
+            reached = rounded.point.saturating_sub(1).saturating_add(exponent);
+            let next = self.exponent(reached);
+            if next != exponent {
+                exponent = next;
+                let again = self.rounded(&number.scaled(0i32.saturating_sub(exponent)));
+                rounded = again.0;
+                fraction = again.1;
+            }
+        }
+        let is_compact = self.notation == Notation::CompactShort || self.notation == Notation::CompactLong;
+        let left_out: u32 = if is_compact { exponent.try_into().unwrap_or(0) } else { 0 };
+        let written = Written::new(&rounded, fraction, left_out);
+        let mut compact = None;
+        if is_compact && exponent > 0 {
+            let form = plural::select(&self.locale, PluralKind::Cardinal, &written.shortened());
+            let form = if written.is_one() { self.one_or(reached, form) } else { form.name() };
+            compact = self.compact_pattern(reached, form).map(|(_, text)| String::from(text));
+        }
+        Shaped { number: rounded, fraction, exponent, compact, written }
+    }
+
+    /// `1` if a language has a text for exactly one of a power of ten, as French `mille`, or else the name of the form.
+    fn one_or(&self, magnitude: i32, form: Plural) -> &'static str {
+        match (self.compact_pattern(magnitude, "1"), self.compact_pattern(magnitude, "other")) {
+            (Some((_, own)), Some((_, other))) if own != other => "1",
+            _ => form.name(),
+        }
+    }
+
+    /// `-`, `+` or nothing.
+    fn sign_of(&self, shaped: &Shaped) -> &'static str {
+        let is_negative = shaped.number.negative;
+        let is_nothing = shaped.number.is_zero() || shaped.number.kind == Kind::NotANumber;
+        match self.sign {
+            SignDisplay::Never => "",
+            SignDisplay::Auto => if is_negative { "-" } else { "" },
+            SignDisplay::Negative => if is_negative && !is_nothing { "-" } else { "" },
+            SignDisplay::ExceptZero if is_nothing => "",
+            SignDisplay::ExceptZero | SignDisplay::Always => if is_negative { "-" } else { "+" },
+        }
+    }
+
+    /// A sign as the numbering system has it, or else as the locale has it for ordinary digits.
+    fn symbol(&self, name: &str) -> &'a str {
+        let key = join(&["symbol/", &self.system, "/", name]);
+        match self.locale.get(&[&key]).or(self.shared.text(&key)) {
+            Some(text) => text,
+            None => self.locale.get(&["symbol/latn/", name]).unwrap_or(""),
+        }
+    }
+
+    /// The pattern of a kind of number.
+    fn pattern(&self, name: &str) -> Option<&'a str> {
+        self.locale.get(&["pattern/", &self.system, "/", name]).or(self.locale.get(&["pattern/latn/", name]))
+    }
+
+    /// The symbol or code of the currency.
+    fn currency(&self) -> String {
+        let Style::Currency { code, display, .. } = &self.style else { return String::new() };
+        let code = code.to_ascii_uppercase();
+        let short = self.locale.get(&["currency/", &code, "/symbol"]);
+        let found = match display {
+            CurrencyDisplay::Code | CurrencyDisplay::Name => None,
+            CurrencyDisplay::Symbol => short,
+            CurrencyDisplay::NarrowSymbol => self.locale.get(&["currency/", &code, "/narrow"]).or(short),
+        };
+        match found {
+            Some(text) => String::from(text),
+            None => code,
+        }
+    }
+
+    /// The pattern of the style, and the space that has to stand between the digits and the letters of a currency.
+    fn style_pattern(&self, compact: Option<&str>, currency: &str) -> (String, &'a str) {
+        let plain = self.pattern("decimal").unwrap_or("#,##0.###");
+        let Style::Currency { display, is_accounting, .. } = &self.style else {
+            let is_percent = self.style == Style::Percent || self.is_percent_unit();
+            let text = if is_percent { self.pattern("percent").unwrap_or("#,##0%") } else { plain };
+            return (String::from(text), "");
+        };
+        if *display == CurrencyDisplay::Name {
+            return (String::from(compact.unwrap_or(plain)), "");
+        }
+        let name = if *is_accounting { "accounting" } else { "currency" };
+        let own = if compact.is_none() { self.of_currency("pattern") } else { None };
+        let mut text = match compact.or(own) {
+            Some(text) => text,
+            None => self.pattern(name).unwrap_or("¤#,##0.00"),
+        };
+        if !is_near_digits(text, currency, compact.is_some()) {
+            return (String::from(text), "");
+        }
+        if let (None, None) = (compact, own) {
+            if let Some(letters) = self.pattern(&join(&[name, "-letters"])) {
+                text = letters;
+            }
+        }
+        let space = if is_near_digits(text, currency, compact.is_some()) { self.pattern("currency-space") } else { None };
+        (String::from(text), space.unwrap_or(""))
+    }
+
+    /// What a language has for one currency alone: its `pattern`, or its `decimal` or `group` sign.
+    fn of_currency(&self, name: &str) -> Option<&'a str> {
+        let Style::Currency { code, .. } = &self.style else { return None };
+        self.locale.get(&["currency/", &code.to_ascii_uppercase(), "/", name])
+    }
+
+    /// The decimal sign or that between groups, which can be another for sums of money. `name` is its name for other numbers
+    /// and `of_money` that for sums.
+    fn separator(&self, name: &str, of_money: &str) -> &'a str {
+        if let Style::Currency { .. } = &self.style {
+            let own = self.of_currency(name).unwrap_or(self.symbol(of_money));
+            if !own.is_empty() {
+                return own;
+            }
+        }
+        self.symbol(name)
+    }
+
+    fn built(&self, shaped: &Shaped, sign: &str, source: Source) -> Built {
+        let currency = self.currency();
+        let compact = shaped.compact.as_deref();
+        let (text, space) = self.style_pattern(compact, &currency);
+        let is_name = matches!(&self.style, Style::Currency { display: CurrencyDisplay::Name, .. });
+        let is_currency = !is_name && matches!(&self.style, Style::Currency { .. });
+        // The compact text stands within the percent sign, and alone with a name or a unit, which come later.
+        let mut inside = pattern::signed("0", "", true);
+        let affixes = match compact {
+            Some(own) if !is_currency && !is_name => {
+                inside = pattern::signed(own, "", true);
+                pattern::signed(&text, sign, false)
+            }
+            Some(own) => pattern::signed(own, sign, true),
+            None => pattern::signed(&text, sign, false),
+        };
+        let mut before = Vec::new();
+        self.write_affix(&mut before, &affixes.before, &currency, source);
+        if affixes.before.ends_with('¤') {
+            push(&mut before, PartKind::Literal, space, source);
+        }
+        self.write_affix(&mut before, &inside.before, &currency, source);
+        let mut after = Vec::new();
+        self.write_affix(&mut after, &inside.after, &currency, source);
+        if affixes.after.starts_with('¤') {
+            push(&mut after, PartKind::Literal, space, source);
+        }
+        self.write_affix(&mut after, &affixes.after, &currency, source);
+        let mut inner = Vec::new();
+        let has_exponent = self.notation == Notation::Scientific || self.notation == Notation::Engineering;
+        if has_exponent && shaped.number.kind == Kind::Finite {
+            push(&mut inner, PartKind::ExponentSeparator, self.symbol("exponential"), source);
+            if shaped.exponent < 0 {
+                push(&mut inner, PartKind::ExponentMinusSign, self.symbol("minusSign"), source);
+            }
+            let mut digits = String::new();
+            for byte in shaped.exponent.unsigned_abs().to_string().bytes() {
+                digits.push_str(self.digit(byte.wrapping_sub(b'0')));
+            }
+            push(&mut inner, PartKind::ExponentInteger, &digits, source);
+        }
+        let pattern = match compact {
+            Some(_) => String::from(self.pattern("decimal").unwrap_or("#,##0.###")),
+            None => text,
+        };
+        // `mille` alone is a thousand.
+        let is_word = matches!(compact, Some(own) if pattern::zeros(own) == 0);
+        let number = if is_word { Vec::new() } else { self.digits_of(shaped, &pattern, source) };
+        Built { before, number, inner, after }
+    }
+
+    fn write_affix(&self, out: &mut Vec<Part>, affix: &str, currency: &str, source: Source) {
+        for &(c, is_quoted) in pattern::characters(affix).as_slice() {
+            if is_quoted {
+                push(out, self.text_kind(), &c.to_string(), source);
+                continue;
+            }
+            match c {
+                '-' => push(out, PartKind::MinusSign, self.symbol("minusSign"), source),
+                '+' => push(out, PartKind::PlusSign, self.symbol("plusSign"), source),
+                '~' => push(out, PartKind::ApproximatelySign, self.symbol("approximatelySign"), source),
+                '%' => {
+                    let kind = if self.is_percent_unit() { PartKind::Unit } else { PartKind::PercentSign };
+                    push(out, kind, self.symbol("percentSign"), source)
+                }
+                '¤' => push(out, PartKind::Currency, currency, source),
+                _ => push(out, self.text_kind(), &c.to_string(), source),
+            }
+        }
+    }
+
+    /// What the text of a pattern is: that of a compact form, or a literal.
+    fn text_kind(&self) -> PartKind {
+        match self.notation {
+            Notation::CompactShort | Notation::CompactLong => PartKind::Compact,
+            _ => PartKind::Literal,
+        }
+    }
+
+    fn digit(&self, digit: u8) -> &str {
+        match self.digits.get(digit as usize) {
+            Some(text) => text,
+            None => "",
+        }
+    }
+
+    /// The digits, grouped, with the decimal sign.
+    fn digits_of(&self, shaped: &Shaped, pattern: &str, source: Source) -> Vec<Part> {
+        let mut out = Vec::new();
+        match shaped.number.kind {
+            Kind::NotANumber => {
+                push(&mut out, PartKind::NotANumber, self.symbol("nan"), source);
+                return out;
+            }
+            Kind::Infinite => {
+                push(&mut out, PartKind::Infinity, self.symbol("infinity"), source);
+                return out;
+            }
+            Kind::Finite => {}
+        }
+        let count = shaped.number.point.max(0).unsigned_abs().max(self.precision.integer.min(MAX_DIGITS)).max(1);
+        let (first, others) = pattern::groups(pattern);
+        let least = match self.locale.get(&["grouping"]) {
+            Some(text) => text.parse::<u32>().unwrap_or(1),
+            None => 1,
+        };
+        let least = match self.grouping {
+            Grouping::Auto => least,
+            Grouping::Always => 1,
+            Grouping::MinTwo => least.max(2),
+            Grouping::Never => u32::MAX,
+        };
+        let is_grouped = first > 0 && others > 0 && count >= first.saturating_add(least);
+        let mut text = String::new();
+        for index in 0..count {
+            // How many digits are left, this one among them.
+            let left = count.saturating_sub(index);
+            let ends_group = left == first || (left > first && left.saturating_sub(first) % others.max(1) == 0);
+            if is_grouped && index > 0 && ends_group {
+                push(&mut out, PartKind::Integer, &text, source);
+                text = String::new();
+                push(&mut out, PartKind::Group, self.separator("group", "currencyGroup"), source);
+            }
+            text.push_str(self.digit(shaped.number.digit(0i32.saturating_add_unsigned(left.saturating_sub(1)))));
+        }
+        push(&mut out, PartKind::Integer, &text, source);
+        if !shaped.written.fraction.is_empty() {
+            push(&mut out, PartKind::Decimal, self.separator("decimal", "currencyDecimal"), source);
+            let mut text = String::new();
+            for &digit in shaped.written.fraction.as_slice() {
+                text.push_str(self.digit(digit));
+            }
+            push(&mut out, PartKind::Fraction, &text, source);
+        }
+        out
+    }
+
+    /// The parts with the unit or the name of the currency around them.
+    fn surrounded(&self, parts: Vec<Part>, form: Plural, source: Source) -> Vec<Part> {
+        match &self.style {
+            Style::Plain | Style::Percent => parts,
+            Style::Currency { code, display, .. } => {
+                if *display != CurrencyDisplay::Name {
+                    return parts;
+                }
+                let code = code.to_ascii_uppercase();
+                let start = join(&["currency/", &code, "/"]);
+                let name = self.locale.get(&[&start, form.name()]).or(self.locale.get(&[&start, "other"]));
+                let name = match name.or(self.locale.get(&[&start, "name"])) {
+                    Some(name) => String::from(name),
+                    None => code,
+                };
+                let found = self.pattern(&join(&["currency-name/", form.name()])).or(self.pattern("currency-name/other"));
+                let text = found.unwrap_or("{0} {1}").replace("{1}", &name);
+                around(parts, &text, PartKind::Currency, source)
+            }
+            Style::Unit { .. } if self.is_percent_unit() => parts,
+            Style::Unit { unit, width } => around(parts, &self.unit_pattern(unit, *width, form), PartKind::Unit, source),
+        }
+    }
+
+    /// Whether the unit is the percent, and not as a word: then it stands where the percent sign does.
+    fn is_percent_unit(&self) -> bool {
+        match &self.style {
+            Style::Unit { unit, width } => unit.as_str() == "percent" && *width != Width::Long,
+            _ => false,
+        }
+    }
+
+    fn unit_text(&self, unit: &str, width: Width, name: &str) -> Option<&'a str> {
+        self.locale.get(&["unit/", width.key(), "/", unit, "/", name])
+    }
+
+    /// As `{0} km/h`.
+    fn unit_pattern(&self, unit: &str, width: Width, form: Plural) -> String {
+        let named = self.unit_text(unit, width, form.name()).or(self.unit_text(unit, width, "other"));
+        if let Some(text) = named {
+            return String::from(text);
+        }
+        let Some((unit, per)) = unit.split_once("-per-") else { return join(&["{0} ", unit]) };
+        let counted = self.unit_text(unit, width, form.name()).or(self.unit_text(unit, width, "other"));
+        let counted = counted.unwrap_or("{0}");
+        if let Some(text) = self.unit_text(per, width, "per") {
+            return text.replace("{0}", counted);
+        }
+        let one = self.unit_text(per, width, "one").or(self.unit_text(per, width, "other")).unwrap_or(per);
+        let one = one.replace("{0}", "");
+        let both = self.locale.get(&["unit/", width.key(), "/per"]).unwrap_or("{0}/{1}");
+        both.replace("{1}", one.trim()).replace("{0}", counted)
+    }
+}
+
+/// The digits of a numbering system, each a text.
+fn digits_of(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for c in text.chars() {
+        out.push(c.to_string());
+    }
+    out
+}
+
+/// Whether a letter of the currency would stand next to a digit.
+fn is_near_digits(pattern: &str, currency: &str, is_compact: bool) -> bool {
+    let found = pattern::signed(pattern, "", is_compact);
+    (found.before.ends_with('¤') && is_word(currency.chars().next_back()))
+        || (found.after.starts_with('¤') && is_word(currency.chars().next()))
+}
+
+/// Whether the character of a currency that is next to a digit needs a space between them: a letter or a full stop does, and a
+/// sign, as `$`, does not.
+fn is_word(c: Option<char>) -> bool {
+    match c {
+        Some(c) => c.is_alphanumeric() || c == '.',
+        None => false,
+    }
+}
+
+fn add(out: &mut Vec<Part>, parts: &[Part]) {
+    for part in parts {
+        push(out, part.kind, &part.text, part.source);
+    }
+}
+
+fn add_from(out: &mut Vec<Part>, parts: &[Part], source: Source) {
+    for part in parts {
+        push(out, part.kind, &part.text, source);
+    }
+}
+
+fn length_of(parts: &[Part]) -> usize {
+    let mut length: usize = 0;
+    for part in parts {
+        length = length.saturating_add(part.text.chars().count());
+    }
+    length
+}
+
+/// Whether two lists of parts have the same kinds and texts.
+fn is_alike(a: &[Part], b: &[Part]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for (one, other) in a.iter().zip(b) {
+        if one.kind != other.kind || one.text != other.text {
+            return false;
+        }
+    }
+    true
+}
+
+/// The parts in the place `{0}` of a pattern, whose text is of a kind.
+fn around(parts: Vec<Part>, pattern: &str, kind: PartKind, source: Source) -> Vec<Part> {
+    let Some((before, after)) = pattern.split_once("{0}") else {
+        // As some languages have for two: the word alone says how many.
+        let mut out = Vec::new();
+        push(&mut out, kind, pattern, source);
+        return out;
+    };
+    let mut out = Vec::new();
+    push(&mut out, kind, before, source);
+    add(&mut out, &parts);
+    push(&mut out, kind, after, source);
+    out
+}

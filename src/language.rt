@@ -1,0 +1,77 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The data of one language.
+
+use crate::error::DataError;
+use crate::shared::join;
+use crate::table::Table;
+
+/// The data of a language and of its regions and scripts.
+#[derive(Drop)]
+pub struct Language {
+    table: Table,
+}
+
+/// A language as it is written in one place. It is the base of every format.
+#[derive(Drop, Clone)]
+pub struct Locale<'a> {
+    table: &'a Table,
+    /// The locale and those whose texts it takes where it has none of its own, each with the `|` that ends it in a key.
+    chain: Vec<&'a str>,
+    name: String,
+}
+
+/// The most locales that one takes texts from, itself among them.
+const MAX_CHAIN: usize = 8;
+
+impl Language {
+    /// Reads the file of a language.
+    pub fn read(bytes: Vec<u8>) -> Result<Language, DataError> {
+        Ok(Language { table: Table::read(bytes)? })
+    }
+
+    /// The locale that `Found::locale` names.
+    pub fn locale<'a>(&'a self, name: &str) -> Option<Locale<'a>> {
+        // The chain of a locale is written out in the file, as `en-IE| en-001| en|`.
+        let text = self.table.get(&join(&[name, "|"]))?;
+        let mut chain = Vec::new();
+        for part in text.split(' ') {
+            if chain.len() < MAX_CHAIN {
+                chain.push(part);
+            }
+        }
+        Some(Locale { table: &self.table, chain, name: String::from(name) })
+    }
+}
+
+impl<'a> Locale<'a> {
+    /// Its name, as `Language::locale` took it.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The numbering system that the locale uses if none is asked for, as `arabext` for Persian.
+    pub fn numbering_system(&self) -> &'a str {
+        self.get(&["numbering"]).unwrap_or("latn")
+    }
+
+    /// Whether it is this language, in any place.
+    pub(crate) fn is_of(&self, language: &str) -> bool {
+        match self.name.split_once('-') {
+            Some((own, _)) => own == language,
+            None => self.name.as_str() == language,
+        }
+    }
+
+    /// The text of a key, given in parts.
+    pub(crate) fn get(&self, key: &[&str]) -> Option<&'a str> {
+        let key = join(key);
+        for &start in self.chain.as_slice() {
+            if let Some(text) = self.table.get(&join(&[start, &key])) {
+                return Some(text);
+            }
+        }
+        None
+    }
+}

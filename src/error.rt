@@ -1,0 +1,50 @@
+// Copyright 2026 The polyglot contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What can be wrong: with a data file, and with a language tag.
+
+use std::error::Error;
+use std::fmt::{self, Display, Formatter};
+
+/// Why a data file is refused, or a text of it is not to be had.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataError {
+    /// It does not begin as one of polyglot's files.
+    NotAFile,
+    /// It breaks off, or names a place that it does not have.
+    Damaged,
+}
+
+impl Display for DataError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            DataError::NotAFile => "this is no data file of polyglot",
+            DataError::Damaged => "the data file is damaged",
+        })
+    }
+}
+
+impl Error for DataError {}
+
+/// Why a text is no language tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TagError {
+    /// It does not have the syntax of a tag.
+    Malformed,
+    /// A variant stands in it twice.
+    DuplicateVariant,
+    /// A letter begins two of its extensions.
+    DuplicateExtension,
+}
+
+impl Display for TagError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            TagError::Malformed => "this is no language tag",
+            TagError::DuplicateVariant => "a variant stands twice in the language tag",
+            TagError::DuplicateExtension => "two extensions of the language tag begin with one letter",
+        })
+    }
+}
+
+impl Error for TagError {}
