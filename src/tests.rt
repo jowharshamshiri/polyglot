@@ -159,7 +159,10 @@ ja|date/generic/style/long=Gy年M月d日
 ja|date/generic/style/short=Gy/M/d
 ja|era/japanese/abbreviated/235=平成
 ja|era/japanese/abbreviated/236=令和
+en|field-narrow/week=wk
+en|field-short/week=wk.
 en|field/month=month
+en|field/week=week
 en|month/gregory/format/abbreviated/1=Jan
 en|month/gregory/format/abbreviated/2=Feb
 en|month/gregory/format/wide/1=January
@@ -980,4 +983,15 @@ fn a_range_from_one_era_to_another_names_them() {
     // A day or an hour alone has the whole date, and a month, with a day or without, stays as it is.
     assert!(of(Fields { day, ..none }) == "3/15/44 BC – 8/19/1914 AD" && of(Fields { hour: Some(Form::Numeric), ..none }) == "3/15/44 BC, 22 – 8/19/1914 AD, 22");
     assert!(of(Fields { month, day, ..none }) == "3 15 – 8 19" && of(Fields { month, ..none }) == "3 – 8");
+}
+
+#[test]
+#[partial]
+fn currencies_and_fields_have_names() {
+    let language = language();
+    let (en, cs) = (language.locale("en").unwrap(), language.locale("cs").unwrap());
+    assert!(cs.currency_name("EUR") == Some("euro") && cs.currency_name("eur").is_none() && cs.currency_name("QQQ").is_none());
+    assert!(en.field_name("week", Width::Long) == Some("week") && en.field_name("week", Width::Short) == Some("wk.") && en.field_name("week", Width::Narrow) == Some("wk"));
+    // One that has no shorter name has the long one.
+    assert!(en.field_name("month", Width::Short) == Some("month") && en.field_name("month", Width::Narrow) == Some("month") && en.field_name("moon", Width::Long).is_none());
 }

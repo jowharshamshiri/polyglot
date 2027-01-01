@@ -1,7 +1,7 @@
 // Copyright 2027 The polyglot contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Writes what Node.js calls languages, regions, scripts and calendars, as record.js writes other cases:
+// Writes what Node.js calls languages, regions, scripts, calendars, currencies and the fields of a date, as record.js writes other cases:
 //
 //     node conformance/record/names.js CLDR TAGS > FILE
 //
@@ -14,6 +14,8 @@ const names = (file, key) => Object.keys(read("cldr-localenames-full/main/en", f
 const scripts = names("scripts", "scripts");
 const regions = names("territories", "territories");
 const languages = new Set(names("languages", "languages").filter(code => !code.startsWith("_") && !["root", "und"].includes(code)));
+const currencies = Object.keys(read("cldr-numbers-full/main/en", "currencies").main.en.numbers.currencies);
+const fields = ["era", "year", "quarter", "month", "weekOfYear", "weekday", "day", "dayPeriod", "hour", "minute", "second", "timeZoneName"];
 const calendars = Object.keys(read("cldr-bcp47/bcp47", "calendar").keyword.u.ca).filter(code => !code.startsWith("_"));
 // A script, a region, both and variants beside a language; and what has no name.
 const own = new Set(languages);
@@ -41,6 +43,9 @@ for (const tag of tags) {
     write(tag, "script", style, [...scripts, "Qqqq"], "dialect");
     write(tag, "calendar", style, [...calendars, "foo"], "dialect");
   }
+  // ICU has one name for a currency, whatever its style.
+  write(tag, "currency", "long", [...currencies, "QQQ"], "dialect");
+  for (const style of ["long", "short", "narrow"]) write(tag, "dateTimeField", style, fields, "dialect");
   process.stdout.write(out.join("\n") + "\n");
   out.length = 0;
 }

@@ -20,7 +20,7 @@ canonical, longest and shortest form of 12,982 tags: each alias and each likely 
 Of dates, in each locale: every style of dates and times; 40 choices of fields, those with an hour in every way to count hours; each value of each option that chooses a field, alone and with a date and a time; the parts of the day at each hour; six calendars, and of the Japanese one the first and last days of its eras; the parts of the day around noon and midnight; the names of 12 time zones in six forms; and 250 ranges or so, some of them within a second, and some from one era to another. What
 Node.js writes as a narrow space before `PM` is compared as a plain one, which Chromium writes.
 
-Of names, in each locale: every language, region and script that CLDR names in English, and every calendar, long and short; and in each language itself also each of these scripts and regions beside a language, each variant, and codes without a name, as dialects and not: 864,106 names.
+Of names, in each locale: every language, region and script that CLDR names in English, and every calendar, long and short; and in each language itself also each of these scripts and regions beside a language, each variant, and codes without a name, as dialects and not; the currencies, and the fields of a date in three widths: 965,242 names.
 
 **Node.js has CLDR 48.2, and polyglot 49.0.0.** So the comparison is made with files of CLDR 48.2.3, which `make/` makes in the same way. Then what differs is the code and not the data.
 

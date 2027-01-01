@@ -1,7 +1,7 @@
 // Copyright 2027 The polyglot contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! The names of languages, regions, scripts and calendars.
+//! The names of languages, regions, scripts and calendars, and of currencies and the fields of a date.
 
 use crate::language::Locale;
 use crate::number::Width;
@@ -102,6 +102,24 @@ impl<'a> Names<'a> {
             });
         }
         *details = if details.is_empty() { inner } else { filled(self.locale.get(&["name/and"]).unwrap_or("{0}, {1}"), details, &inner) };
+    }
+}
+
+impl<'a> Locale<'a> {
+    /// The name of a currency by its code in capitals, as `euro` for `EUR`.
+    pub fn currency_name(&self, code: &str) -> Option<&'a str> {
+        self.get(&["currency/", code, "/name"])
+    }
+
+    /// The name of a field of a date, as `month`. The fields are `era`, `year`, `quarter`, `month`, `week`, `weekday`, `day`, `dayperiod`, `hour`,
+    /// `minute`, `second` and `zone`.
+    pub fn field_name(&self, field: &str, width: Width) -> Option<&'a str> {
+        let own = match width {
+            Width::Long => None,
+            Width::Short => self.get(&["field-short/", field]),
+            Width::Narrow => self.get(&["field-narrow/", field]),
+        };
+        own.or(self.get(&["field/", field]))
     }
 }
 

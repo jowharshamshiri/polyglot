@@ -135,6 +135,7 @@ pub fn names(locale: &Locale<'_>, tag: &Tag) -> (Option<String>, usize) {
     if let Some(script) = tag.script() {
         bytes = bytes.saturating_add(names.script(script).map_or(0, |name| name.len()));
     }
+    bytes = bytes.saturating_add(locale.currency_name("EUR").map_or(0, |name| name.len())).saturating_add(locale.field_name("week", Width::Short).map_or(0, |name| name.len()));
     (names.language(tag, true), bytes)
 }
 

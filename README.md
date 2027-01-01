@@ -86,6 +86,7 @@ hour_cycle(&Shared, language: &str, region: &str) -> HourCycle     // how people
 Names::new(&Locale, Width)                                         // of a locale of the file `names/LANGUAGE`
     .region("DE") .script("Latn") .calendar("gregory") -> Option<&str>
     .language(&Tag, has_dialects: bool) -> Option<String>
+Locale: .currency_name("EUR") .field_name("week", Width) -> Option<&str>             // of a locale of the language's own file
 
 // Lists and times from now
 ListFormat::new(&Locale, ListKind, Width)                          // format(&[&str]), format_to_parts
@@ -155,7 +156,7 @@ not trust where a file comes from, check it by a hash first.
 - **Nothing beside their results:** the functions allocate, and read and write no file, clock or device (`specs/Allows.antt`).
 
 **Only tested:** that the answers are CLDR's. The repository's `conformance/` compares polyglot with ICU, the library that most browsers use, as Node.js has it: 649,516 numbers, plurals, lists and
-times from now and 371,910 dates and ranges of dates in 294 locales, the canonical, longest and shortest form of 12,982 tags, and 864,106 names of languages, regions, scripts and calendars. 7,659 answers differ, each for a reason that `conformance/README.md` names. That comparison was made
+times from now and 371,910 dates and ranges of dates in 294 locales, the canonical, longest and shortest form of 12,982 tags, and 965,242 names of languages, regions, scripts, calendars, currencies and the fields of a date. 7,659 answers differ, each for a reason that `conformance/README.md` names. That comparison was made
 with the texts of CLDR 48.2.3, since no ICU with 49 was there. CLDR 49's own are checked by the program that makes the files: it stops at what it does not expect, and reads each text back.
 
 Rattle is experimental research software: a proof is checked by that toolchain, under the assumptions that the toolchain's proof report
@@ -173,7 +174,7 @@ states. A program built with proofs off has only the tests.
 
 - Convert between calendars, or find the offset of a time zone. Nor has it the calendars that are not named above.
 - Sorting, and upper and lower case by language.
-- Names of time zones' cities by themselves, of currencies without a sum, and of parts of a language's name for a menu.
+- Names of time zones' cities by themselves, and of parts of a language's name for a menu.
 - Reading numbers as a language writes them.
 - Numbers in words, and numbering systems without ten digits, such as Roman numerals.
 - Grammatical case and gender in measures.

@@ -407,6 +407,16 @@ fn name(locale: &Locale<'_>, options: &str, code: &str) -> String {
         "region" => names.region(code).map(|name| name.to_string()),
         "script" => names.script(code).map(|name| name.to_string()),
         "calendar" => names.calendar(code).map(|name| name.to_string()),
+        "currency" => locale.currency_name(code).map(|name| name.to_string()),
+        "dateTimeField" => {
+            let field = match code {
+                "weekOfYear" => "week",
+                "dayPeriod" => "dayperiod",
+                "timeZoneName" => "zone",
+                name => name,
+            };
+            locale.field_name(field, width(style)).map(|name| name.to_string())
+        }
         _ => panic!("{kind}"),
     };
     found.unwrap_or_default()
@@ -423,6 +433,12 @@ fn of_tag(shared: &Shared, text: &str) -> String {
     }
 }
 
+/// Whether a line is about a name of the file of names. Currencies and the fields of a date are in that of the other texts.
+fn is_of_names(line: &str) -> bool {
+    let options = line.split('\t').nth(2).unwrap();
+    line.starts_with("name\t") && !options.starts_with("currency") && !options.starts_with("dateTimeField")
+}
+
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
     let [_, files, recorded] = arguments.as_slice() else { panic!("usage: conformance FILES RECORDED") };
@@ -435,7 +451,7 @@ fn main() {
         }
         let tag = Tag::parse(line.split('\t').nth(1).unwrap()).unwrap();
         let found = shared.find(&tag).unwrap_or_else(|| panic!("there is no {tag}"));
-        let file = if line.starts_with("name\t") { format!("names/{}", found.file) } else { found.file };
+        let file = if is_of_names(line) { format!("names/{}", found.file) } else { found.file };
         if !languages.contains_key(&file) {
             let bytes = std::fs::read(format!("{files}/{file}")).expect("a language's file");
             languages.insert(file, Language::read(bytes).expect("a language's data"));
@@ -453,7 +469,8 @@ fn main() {
             let tag = Tag::parse(tag).unwrap();
             let found = shared.find(&tag).unwrap();
             if *kind == "name" {
-                let locale = languages[&format!("names/{}", found.file)].locale(&found.locale).expect("a locale of the file");
+                let file = if is_of_names(line) { format!("names/{}", found.file) } else { found.file };
+                let locale = languages[&file].locale(&found.locale).expect("a locale of the file");
                 name(&locale, options, input)
             } else {
                 let locale = languages[&found.file].locale(&found.locale).expect("a locale of the file");

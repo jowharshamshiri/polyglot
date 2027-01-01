@@ -268,6 +268,10 @@ mutant names-variant a_language_is_named_with_its_script_region_and_variants nam
 mutant names-brackets a_language_is_named_with_its_script_region_and_variants names.rt ''\''('\'' if !is_wide => '\''['\'',' ''\''('\'' if !is_wide => '\''('\'','
 mutant names-wide a_language_is_named_with_its_script_region_and_variants names.rt 'let is_wide = with.contains('\''（'\'');' 'let is_wide = false;'
 mutant names-order a_language_is_named_with_its_script_region_and_variants names.rt 'if a.0.len() < b.0.len() { (a, first) } else { (b, second) }' '(a, first)'
+mutant field-short currencies_and_fields_have_names names.rt 'Width::Short => self.get(&["field-short/", field]),' 'Width::Short => None,'
+mutant field-narrow currencies_and_fields_have_names names.rt 'Width::Narrow => self.get(&["field-narrow/", field]),' 'Width::Narrow => self.get(&["field-short/", field]),'
+mutant field-long currencies_and_fields_have_names names.rt '        own.or(self.get(&["field/", field]))' '        own'
+mutant currency-name currencies_and_fields_have_names names.rt 'self.get(&["currency/", code, "/name"])' 'self.get(&["currency/", code, "/one"])'
 
 for name in $only; do
   [[ " ${names[*]} " == *" $name "* ]] || { echo "error: there is no defect $name" >&2; exit 1; }

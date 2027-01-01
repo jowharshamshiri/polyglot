@@ -219,8 +219,15 @@ fn resolved(data: &str, world: &World, locale: &str) -> Texts {
         }
     }
     let fields = main("dates", "dateFields").at("dates").at("fields");
-    for name in ["era", "year", "month", "day", "weekday", "dayperiod", "hour", "minute", "second", "zone"] {
-        put(&mut texts, format!("field/{name}"), &fields.at(name).at("displayName").text());
+    for name in ["era", "year", "quarter", "month", "week", "day", "weekday", "dayperiod", "hour", "minute", "second", "zone"] {
+        let long = fields.at(name).at("displayName").text();
+        for width in ["-short", "-narrow"] {
+            let text = fields.at(&format!("{name}{width}")).at("displayName").text();
+            if text != long {
+                put(&mut texts, format!("field{width}/{name}"), &text);
+            }
+        }
+        put(&mut texts, format!("field/{name}"), &long);
     }
     for unit in ["year", "quarter", "month", "week", "day", "hour", "minute", "second"] {
         for (width, end) in [("long", ""), ("short", "-short"), ("narrow", "-narrow")] {
