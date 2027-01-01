@@ -102,6 +102,13 @@ for (const tag of tags) {
       }
     }
   }
+  for (const notation of ["compact=short", "compact=long", "scientific"]) {
+    const options = notation === "scientific" ? { notation } : { notation: "compact", compactDisplay: notation.slice(8) };
+    number(tag, `percent ${notation}`, { style: "percent", ...options }, ["0.5", "-123.4"]);
+    for (const width of Object.keys(WIDTH)) {
+      number(tag, `unit=kilometer width=${width} ${notation} sign=always`, { style: "unit", unit: "kilometer", unitDisplay: width, signDisplay: "always", ...options }, ["1", "0.05", "0.00012", "1000", "1234", "2000000", "-7800000"]);
+    }
+  }
   for (const width of Object.keys(WIDTH)) {
     for (const unit of UNITS.filter(u => !/^(megasecond)$/.test(u))) number(tag, `unit=${unit} width=${width}`, { style: "unit", unit, unitDisplay: width }, COUNTS);
     for (const unit of ["kilometer-per-hour", "mile-per-gallon", "liter-per-second", "byte-per-day", "gram-per-liter"]) {
@@ -120,9 +127,11 @@ for (const tag of tags) {
     const values = [...Array(130).keys()].map(String).concat(["1000", "1000000", "1.5", "0.1", "2.3", "10.25"]);
     line("plural", tag, type, values.join(" "), values.map(v => rules.select(v)).join(" "));
   }
-  const rules = new Intl.PluralRules(tag);
   const pairs = [["0", "1"], ["1", "2"], ["1", "5"], ["2", "3"], ["2", "5"], ["5", "11"], ["21", "22"], ["100", "101"]];
-  line("plurals", tag, "cardinal", pairs.map(p => p.join("-")).join(" "), pairs.map(p => rules.selectRange(...p)).join(" "));
+  for (const type of ["cardinal", "ordinal"]) {
+    const rules = new Intl.PluralRules(tag, { type });
+    line("plurals", tag, type, pairs.map(p => p.join("-")).join(" "), pairs.map(p => rules.selectRange(...p)).join(" "));
+  }
   for (const type of ["conjunction", "disjunction", "unit"]) {
     for (const style of Object.keys(WIDTH)) {
       const format = new Intl.ListFormat(tag, { type, style });

@@ -282,7 +282,7 @@ impl<'a> NumberFormat<'a> {
 
     /// The form that a word beside the number has, as the number is written.
     pub fn plural(&self, kind: PluralKind, number: &Decimal) -> Plural {
-        plural::select(&self.locale, kind, &self.shaped(number).written)
+        plural::select(&self.locale, kind, &counted(&self.shaped(number)))
     }
 
     /// The forms that the language has, in the order of `Plural`.
@@ -292,7 +292,12 @@ impl<'a> NumberFormat<'a> {
 
     /// The form that a word beside a range of numbers has.
     pub fn plural_of_range(&self, kind: PluralKind, start: &Decimal, end: &Decimal) -> Plural {
-        plural::select_range(&self.locale, self.plural(kind, start), self.plural(kind, end))
+        let end = self.plural(kind, end);
+        match kind {
+            PluralKind::Cardinal => plural::select_range(&self.locale, self.plural(kind, start), end),
+            // CLDR has ranges only of cardinals, and by UTS #35 the end decides where it has none.
+            PluralKind::Ordinal => end,
+        }
     }
 
     /// The range from one number to another. Two numbers that are written alike give one, with a sign that it is about right.
@@ -350,7 +355,7 @@ impl<'a> NumberFormat<'a> {
 
     /// The form that a word beside a number has.
     fn form(&self, shaped: &Shaped) -> Plural {
-        plural::select(&self.locale, PluralKind::Cardinal, &shaped.written)
+        plural::select(&self.locale, PluralKind::Cardinal, &counted(shaped))
     }
 
     /// Rounds a number, and gives the fewest digits to write after its decimal sign.
@@ -453,7 +458,7 @@ impl<'a> NumberFormat<'a> {
             }
         }
         let is_compact = self.notation == Notation::CompactShort || self.notation == Notation::CompactLong;
-        let left_out: u32 = if is_compact { exponent.try_into().unwrap_or(0) } else { 0 };
+        let left_out: u32 = exponent.try_into().unwrap_or(0);
         let written = Written::new(&rounded, fraction, left_out);
         let mut compact = None;
         if is_compact && exponent > 0 {
@@ -830,4 +835,12 @@ fn around(parts: Vec<Part>, pattern: &str, kind: PartKind, source: Source) -> Ve
     add(&mut out, &parts);
     push(&mut out, kind, after, source);
     out
+}
+
+/// What words beside a number go with: the number that is meant, as `1.5E-3` is 0.0015.
+fn counted(shaped: &Shaped) -> Written {
+    if shaped.exponent >= 0 {
+        return shaped.written.clone();
+    }
+    Written::new(&shaped.number.scaled(shaped.exponent), shaped.fraction.saturating_add(shaped.exponent.unsigned_abs()), 0)
 }

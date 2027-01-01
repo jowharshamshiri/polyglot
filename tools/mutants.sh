@@ -220,7 +220,7 @@ mutant offset-seconds zones_are_named_by_time_place_or_offset zone.rt '        i
 mutant range-year a_range_of_dates_says_once_what_both_have between.rt '(Field::Month, '\''M'\''), (Field::Year, '\''y'\'')] {
         if let' '(Field::Month, '\''M'\'')] {
         if let'
-mutant range-shown a_range_of_dates_says_once_what_both_have between.rt '    if !shows(&whole, differs) {' '    if false {'
+mutant range-shown a_range_of_dates_says_once_what_both_have between.rt '    if !shows(&whole, differs) && !(differs == Field::Fraction && fraction.is_some()) {' '    if false {'
 mutant range-noon a_range_of_dates_says_once_what_both_have between.rt '{ ["a", "B"] }' '{ [hour, hour] }'
 mutant range-noon-twenty-four a_range_of_dates_says_once_what_both_have between.rt 'if is_twelve { ["a", "B"] } else { [hour, hour] }' '["a", "B"]'
 mutant range-days a_range_of_dates_says_once_what_both_have between.rt '    if !is_time && !time.letters.is_empty() {' '    if false {'
@@ -234,6 +234,11 @@ mutant period-alone parts_of_the_day_have_names skeleton.rt "if let [Letter { le
 mutant range-fraction a_range_of_dates_says_once_what_both_have between.rt '(differs == Field::Fraction && fraction.is_some())' '(false)'
 mutant range-fraction-shown a_range_of_dates_says_once_what_both_have between.rt '        skeleton.letters.push(letter);' ''
 mutant range-day-once a_range_of_dates_says_once_what_both_have between.rt '        out.push(Piece::Text(String::from(own)));' '        return None;'
+mutant zone-offset-pattern zones_are_named_by_time_place_or_offset skeleton.rt '            _ => -273,' '            _ => -257,'
+mutant date-seconds-between fields_are_written_by_the_nearest_pattern skeleton.rt "letters.push(Letter { letter: 's', count: 1 });" ''
+mutant number-scientific-word percentages_and_units_have_their_words number.rt 'let left_out: u32 = exponent.try_into().unwrap_or(0);' 'let left_out: u32 = if is_compact { exponent.try_into().unwrap_or(0) } else { 0 };'
+mutant number-small-word percentages_and_units_have_their_words number.rt '    if shaped.exponent >= 0 {' '    if true {'
+mutant range-ordinal plural_rules_look_at_what_is_written number.rt '            PluralKind::Ordinal => end,' '            PluralKind::Ordinal => plural::select_range(&self.locale, self.plural(kind, start), end),'
 
 status=0
 (cd "$work" && "$root/tools/bazel.sh" test --keep_going --jobs="${JOBS:-4}" --test_output=errors //...) > "$work/build.log" 2>&1 || status=$?

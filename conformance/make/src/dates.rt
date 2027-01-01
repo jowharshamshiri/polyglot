@@ -109,7 +109,9 @@ fn patterns(calendar: &Json) -> Texts {
         let pattern = spaced(&pattern.text());
         add(name.clone(), &pattern, true);
     }
-    let names: Vec<&str> = known.keys().map(|name| name.as_str()).collect();
+    // Of two that are as near to what is asked for, a program takes the first: by the first letter, and then a style's.
+    let mut names: Vec<&str> = known.keys().map(|name| name.as_str()).collect();
+    names.sort_by_key(|name| (name.chars().next(), available.entries().iter().any(|(own, _)| own.as_str() == *name)));
     put(&mut texts, "skeletons".to_string(), &names.join(" "));
     for (name, pattern) in &known {
         put(&mut texts, format!("has/{name}"), pattern);

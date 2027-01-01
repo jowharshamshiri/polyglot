@@ -162,10 +162,11 @@ fn answer(shared: &Shared, locale: &Locale<'_>, system: Option<&str>, kind: &str
         }
         "plurals" => {
             let format = NumberFormat::new(locale, shared);
+            let kind = if options == "ordinal" { PluralKind::Ordinal } else { PluralKind::Cardinal };
             let mut names = Vec::new();
             for pair in input.split(' ') {
                 let (start, end) = pair.split_once('-').unwrap();
-                names.push(format.plural_of_range(PluralKind::Cardinal, &number(start), &number(end)).name());
+                names.push(format.plural_of_range(kind, &number(start), &number(end)).name());
             }
             names.join(" ")
         }
@@ -301,6 +302,11 @@ fn plain(answer: &str) -> String {
     answer.split('\u{1f}').map(|part| part.split_once('=').map_or(part, |(_, text)| text)).collect()
 }
 
+/// The parts of an answer without the sign for percent and what stands around it.
+fn counted(answer: &str) -> Vec<&str> {
+    answer.split('\u{1f}').filter(|part| !["unit=", "percentSign=", "literal="].iter().any(|name| part.starts_with(name))).collect()
+}
+
 /// The parts of an answer that are the currency.
 fn currencies(answer: &str) -> usize {
     answer.split('\u{1f}').filter(|part| part.starts_with("currency")).count()
@@ -345,7 +351,6 @@ fn why(kind: &str, tag: &str, options: &str, input: &str, expected: &str, answer
             "sv" | "sv-AX" | "sv-FI" if kind == "dates" && is_other_calendar && plain(expected) == plain(answer) => {
                 Some("a Swedish pattern of CLDR's has the day twice, and ICU takes one of them for the start")
             }
-            "fr-BE" if options == "gregory - y=2-digit,M=numeric,d=numeric" => Some("ICU has a pattern for fr-BE that CLDR's JSON has not"),
             "th" if options == "gregory - M=long,d=numeric" => Some("ICU has a pattern for th that CLDR's JSON has not"),
             _ if is_other_calendar && options.contains("time=") && WITH_OTHER_TIMES.contains(&tag) => {
                 Some("ICU takes the date of another locale for a calendar with a time")
@@ -357,11 +362,20 @@ fn why(kind: &str, tag: &str, options: &str, input: &str, expected: &str, answer
     if kind == "plurals" && *tag == "pt-PT" {
         return Some("ICU has no ranges for European Portuguese");
     }
-    if plain(expected) == plain(answer) {
+    if kind == "range" && options.starts_with("currency=") && plain(expected) == plain(answer) {
         return Some("ICU counts the parts of a range one place too far after a space that it put there");
     }
-    if options.contains("display=name") && options.contains("compact") && input == "-1234" {
-        return Some("ICU takes the form of the currency's name from the number before it is rounded");
+    if kind == "plurals" && options == "ordinal" {
+        return Some("ICU looks for ranges of ordinals in CLDR's ranges of cardinals");
+    }
+    if options.contains("scientific") && options.contains("width=long") && input.starts_with("0.0") && ["fr", "pt"].contains(&tag.split('-').next().unwrap()) {
+        return Some("ICU takes another form than that of 0 for a French or Portuguese number below 1 in scientific notation");
+    }
+    if options.starts_with("percent compact=") && counted(expected) == counted(answer) {
+        return Some("ICU writes a compact percentage with the sign of the unit `percent`, and calls it a unit");
+    }
+    if (options.contains("display=name") || options.contains("width=")) && options.contains("compact") && input.ends_with("1234") {
+        return Some("ICU takes the form of the word beside a compact number from the number before it is rounded");
     }
     if options.starts_with("currency=") && WITH_SIGNS.contains(tag) {
         if options.contains("display=name") && currencies(expected) > currencies(answer) {

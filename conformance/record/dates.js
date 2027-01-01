@@ -76,6 +76,15 @@ const FRACTIONS = [[FROM + 234, FROM + 256], [FROM + 234, FROM + 567], [FROM, FR
 const PERIODS = MOMENTS.concat([[at(2027, 0, 5, 0), "UTC"], [at(2027, 0, 5, 0, 30), "UTC"], [at(2027, 0, 5, 12, 30), "UTC"], [at(2027, 0, 5, 3), "UTC"]]);
 const STYLES = ["full", "long", "medium", "short"];
 const two = MOMENTS.slice(0, 2);
+// Each hour of a day, so that every border between its parts is among them.
+const HOURS_OF_DAY = Array.from({ length: 24 }, (_, hour) => [at(2027, 0, 5, hour), "UTC"]);
+// Each value of each option that chooses a field: none is without a case of its own.
+const VALUES = {
+  weekday: ["narrow", "short", "long"], era: ["narrow", "short", "long"], year: ["2-digit", "numeric"], month: ["2-digit", "numeric", "narrow", "short", "long"],
+  day: ["2-digit", "numeric"], dayPeriod: ["narrow", "short", "long"], hour: ["2-digit", "numeric"], minute: ["2-digit", "numeric"], second: ["2-digit", "numeric"],
+  fractionalSecondDigits: [1, 2, 3], timeZoneName: ["short", "long", "shortOffset", "longOffset", "shortGeneric", "longGeneric"],
+};
+const WHOLE = { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" };
 
 for (const tag of tags) {
   for (const calendar of ["gregory", "persian", "buddhist", "roc"]) {
@@ -118,6 +127,16 @@ for (const tag of tags) {
       for (const options of [{ second: "numeric", fractionalSecondDigits: 2 }, { hour: "numeric", minute: "numeric", second: "numeric", fractionalSecondDigits: 3 },
         { year: "numeric", month: "long", day: "numeric" }, { hour: "numeric", timeZoneName: "longOffset" }]) fields(`${tag}-u-nu-${system}`, calendar, "", options, two);
     }
+    for (const [option, values] of Object.entries(VALUES)) {
+      for (const value of values) {
+        // ECMA-402 gives a date of numbers to an era or a zone that is asked for alone.
+        const beside = option === "era" || option === "timeZoneName" ? { year: "numeric", month: "numeric", day: "numeric" } : {};
+        fields(tag, calendar, "", { [option]: value, ...beside }, two);
+        fields(tag, calendar, "", { ...WHOLE, [option]: value }, two);
+      }
+    }
+    fields(tag, calendar, "", { dayPeriod: "long" }, HOURS_OF_DAY);
+    fields(tag, calendar, "h12", { hour: "numeric", minute: "numeric", dayPeriod: "short" }, HOURS_OF_DAY);
     for (const dayPeriod of ["short", "long", "narrow"]) {
       for (const options of [{ hour: "numeric", dayPeriod }, { hour: "numeric", minute: "2-digit", dayPeriod }]) fields(tag, calendar, "h12", options, PERIODS);
       for (const options of [{ dayPeriod }, { day: "numeric", dayPeriod }, { year: "numeric", month: "long", day: "numeric", dayPeriod }]) fields(tag, calendar, "", options, PERIODS);

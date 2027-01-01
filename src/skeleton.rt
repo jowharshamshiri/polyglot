@@ -96,9 +96,9 @@ pub fn meaning(letter: Letter) -> Option<(Field, i32)> {
         'v' => (Field::Zone, name.saturating_sub(32)),
         // Only known patterns have it, for `+0100`.
         'Z' => (Field::Zone, match letter.count {
-            4 => -260,
-            5 => -259,
-            _ => -257,
+            4 => -276,
+            5 => -275,
+            _ => -273,
         }),
         _ => return None,
     })
@@ -343,6 +343,16 @@ impl<'a> Patterns<'a> {
     }
 
     fn found(&self, wanted: &Skeleton, sets_hours: bool) -> Vec<Piece> {
+        if wanted.letter(Field::Minute).is_some() && wanted.letter(Field::Second).is_none() && wanted.letter(Field::Fraction).is_some() {
+            // Between minutes and the fraction of a second stand the seconds.
+            let mut letters = wanted.letters.clone();
+            letters.push(Letter { letter: 's', count: 1 });
+            return self.nearest_or_joined(&Skeleton { letters }, sets_hours);
+        }
+        self.nearest_or_joined(wanted, sets_hours)
+    }
+
+    fn nearest_or_joined(&self, wanted: &Skeleton, sets_hours: bool) -> Vec<Piece> {
         let Some(nearest) = self.nearest(wanted) else { return Vec::new() };
         if nearest.missing.is_empty() && !nearest.has_more {
             return adjusted(&nearest, wanted, sets_hours);

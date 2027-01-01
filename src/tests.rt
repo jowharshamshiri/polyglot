@@ -80,7 +80,9 @@ en|date/gregory/between/yMMMd/y=MMM d, y – MMM d, y
 en|date/gregory/betweens=Hm hm yMMM yMMMd
 en|date/gregory/has/E=ccc
 en|date/gregory/has/H=HH
+en|date/gregory/has/HHmmZ=HH:mm (Z)
 en|date/gregory/has/Hm=HH:mm
+en|date/gregory/has/Hmv=HH:mm v
 en|date/gregory/has/Hms=HH:mm:ss
 en|date/gregory/has/M=L
 en|date/gregory/has/MMMd=MMM d
@@ -104,7 +106,7 @@ en|date/gregory/join/long={1} 'at' {0}
 en|date/gregory/join/medium={1}, {0}
 en|date/gregory/join/short={1}, {0}
 en|date/gregory/link={1}, {0}
-en|date/gregory/skeletons=Bh E H Hm Hms M MMMd d h hm hms hmv m ms s v y yMMM yMMMMEEEEd yMMMd yMd
+en|date/gregory/skeletons=Bh E H HHmmZ Hm Hms Hmv M MMMd d h hm hms hmv m ms s v y yMMM yMMMMEEEEd yMMMd yMd
 en|date/gregory/style/full=EEEE, MMMM d, y
 en|date/gregory/style/short=M/d/yy
 en|date/gregory/time/full=h:mm:ss a zzzz
@@ -549,6 +551,9 @@ fn percentages_and_units_have_their_words() {
     assert!(of(unit("kilometer", Width::Long), "1") == "integer=1|literal= |unit=kilometer");
     assert!(of(unit("kilometer", Width::Long), "1.5") == "integer=1|decimal=.|fraction=5|literal= |unit=kilometers");
     assert!(of(unit("kilometer", Width::Short), "1") == "integer=1|literal= |unit=km");
+    // A word goes with the number that is meant, and not with the digits before its power of ten.
+    let scientific = |text: &str| format.clone().style(unit("kilometer", Width::Long)).notation(Notation::Scientific).format(&number(text));
+    assert!(scientific("1") == "1E0 kilometer" && scientific("1000") == "1E3 kilometers" && scientific("0.01") == "1E-2 kilometers");
     assert!(of(unit("kilometer-per-second", Width::Long), "2") == "integer=2|literal= |unit=kilometers per second");
     assert!(of(unit("kilometer-per-hour", Width::Long), "1") == "integer=1|literal= |unit=kilometer per hr");
     assert!(of(unit("parsec", Width::Long), "1") == "integer=1|literal= |unit=parsec");
@@ -606,6 +611,7 @@ fn plural_rules_look_at_what_is_written() {
     let rank = |text: &str| format.plural(PluralKind::Ordinal, &number(text));
     assert!(rank("21") == Plural::One && rank("11") == Plural::Other && rank("102") == Plural::Two && rank("3") == Plural::Few && rank("13") == Plural::Other);
     assert!(format.plural_of_range(PluralKind::Cardinal, &number("0"), &number("1")) == Plural::Other);
+    assert!(format.plural_of_range(PluralKind::Ordinal, &number("100"), &number("101")) == Plural::One);
     let czech = NumberFormat::new(&language.locale("cs").unwrap(), &shared);
     assert!(czech.plural(PluralKind::Cardinal, &number("3")) == Plural::Few && czech.plural(PluralKind::Cardinal, &number("3.5")) == Plural::Many);
     assert!(format.plurals(PluralKind::Ordinal).as_slice() == &[Plural::One, Plural::Two, Plural::Few, Plural::Other]);
@@ -666,6 +672,7 @@ fn fields_are_written_by_the_nearest_pattern() {
     assert!(of(Fields { minute: Some(Form::TwoDigits), ..Fields::none() }) == "4" && of(Fields { minute: Some(Form::Numeric), second: Some(Form::Numeric), ..Fields::none() }) == "04:09");
     assert!(of(Fields { hour: Some(Form::TwoDigits), minute: Some(Form::Numeric), ..Fields::none() }) == "10:04 PM");
     assert!(of(Fields { hour: Some(Form::Numeric), minute: Some(Form::Numeric), second: Some(Form::Numeric), fraction: 2, ..Fields::none() }) == "10:04:09.12 PM");
+    assert!(of(Fields { hour: Some(Form::Numeric), minute: Some(Form::Numeric), fraction: 2, ..Fields::none() }) == "10:04:09.12 PM");
     // A field that no pattern has with the others is added to them.
     assert!(of(Fields { weekday: Some(Form::Short), month: Some(Form::Long), ..Fields::none() }) == "Tue (month: January)");
 }
@@ -774,6 +781,10 @@ fn zones_are_named_by_time_place_or_offset() {
     let offset = |form: ZoneForm, offset: i32| of(form, ZoneShown { offset, ..winter });
     assert!(offset(ZoneForm::ShortOffset, 0) == "GMT+0" && offset(ZoneForm::LongOffset, 0) == "GMT+00:00" && offset(ZoneForm::ShortOffset, -12_600) == "GMT-3:30");
     assert!(offset(ZoneForm::LongOffset, 45_000) == "GMT+12:30" && offset(ZoneForm::ShortOffset, -75) == "GMT-0:01:15");
+    // Of a pattern for an offset and one for a zone's name, an offset takes its own.
+    let clock = Fields { hour: Some(Form::Numeric), minute: Some(Form::Numeric), ..Fields::none() };
+    assert!(dated(HourCycle::H23, Fields { zone: Some(ZoneForm::ShortOffset), ..clock }, &evening()) == "22:04 (GMT+1)");
+    assert!(dated(HourCycle::H23, Fields { zone: Some(ZoneForm::ShortGeneric), ..clock }, &evening()) == "22:04 Germany Time");
 }
 
 #[test]

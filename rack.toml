@@ -1,7 +1,7 @@
 schema = 1
 name = "polyglot"
 kind = "lib"
-version = "0.9.190"
+version = "0.10.204"
 toolchain = "0.33.440"
 const-eval = true
 description = "Dates, numbers, currencies, units, plurals, lists and relative times as the world's languages write them, with language tags, by Unicode CLDR"

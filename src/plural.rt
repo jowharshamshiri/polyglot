@@ -59,7 +59,7 @@ pub(crate) struct Written {
     pub integer: Vec<u8>,
     /// The digits after it, as many as are written.
     pub fraction: Vec<u8>,
-    /// The power of ten that a compact form leaves out: 6 for `2 millions`.
+    /// The power of ten that a compact form leaves out, or that stands beside the number: 6 for `2 millions` and `2E6`.
     pub exponent: u32,
     /// Whether it is a number at all.
     pub is_finite: bool,
