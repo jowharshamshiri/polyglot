@@ -187,7 +187,12 @@ en|unit/short/kilometer/other={0} km
 es|=es|
 es|date/gregory/has/Bh=h B
 es|date/gregory/has/H=HH
-es|date/gregory/skeletons=Bh H
+es|date/gregory/has/Hms=HH:mm:ss
+es|date/gregory/has/yMMdd=y-MM-dd
+es|date/gregory/has/yMd=dd/MM/y
+es|date/gregory/join/short={1}, {0}
+es|date/gregory/link={1}, {0}
+es|date/gregory/skeletons=Bh H Hms yMMdd yMd
 es|list/and/long/two={0} y {1}
 es|list/or/long/two={0} o {1}
 es|pattern/latn/decimal=#,##0.###
@@ -831,8 +836,13 @@ fn a_range_of_dates_says_once_what_both_have() {
     assert!(whole.starts_with("month=Jan|literal= |day=5|literal=, |year=2027|literal=, |<hour=10") && whole.ends_with(">second=59|>literal= |>dayPeriod=PM"));
     // The last point is the date's own, and not of what stands between it and the time.
     let all = Fields { year: Some(Form::Numeric), month: Some(Form::Numeric), day: Some(Form::Numeric), second: seconds.second, ..clock };
-    let korean = DateFormat::of_fields(&language.locale("ko").unwrap(), &shared, Calendar::Gregorian, HourCycle::H23, all);
-    assert!(korean.format_range(&evening(), &Shown { second: 59, ..evening() }) == "2027. 1. 5. 22:04:09 ~ 22:04:59");
+    let of_all = |name: &str| {
+        let format = DateFormat::of_fields(&language.locale(name).unwrap(), &shared, Calendar::Gregorian, HourCycle::H23, all);
+        format.format_range(&evening(), &Shown { second: 59, ..evening() })
+    };
+    assert!(of_all("ko") == "2027. 1. 5. 22:04:09 ~ 22:04:59");
+    // The date is as the format has it, though another pattern has a month and a day of two digits by its name.
+    assert!(of_all("es").starts_with("05/01/2027, 22:04:09"));
     // The month and day of two years have them too.
     let without_year = Fields { year: None, ..day };
     assert!(of(without_year, twelve, Shown { year: 2028, ..evening() }).contains("<year=2027|literal= – |>month=Jan"));

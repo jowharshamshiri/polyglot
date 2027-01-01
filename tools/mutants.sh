@@ -32,6 +32,7 @@ copy() {
 
 # mutant NAME TEST FILE OLD NEW: OLD must be in FILE exactly once.
 mutant() {
+  [ $# = 5 ] || { echo "error: $1 has $# words and not five" >&2; exit 1; }
   local name=$1 test=$2 file=$3 old=$4 new=$5 source none
   source=$(cat "$root/src/$file"; echo .)
   source=${source%.}
@@ -229,16 +230,22 @@ mutant range-month a_range_of_dates_says_once_what_both_have date.rt '    } else
         Some(Field::Month)' '    } else if start.month != end.month {
         Some(Field::Day)'
 
-mutant pattern-again whole_styles_are_the_language_s_own date.rt 'DateFormat::new(locale, shared, calendar, pieces(pattern))' 'DateFormat::new(locale, shared, calendar, Vec::new())'mutant period-midnight parts_of_the_day_have_names date.rt '            if name == "midnight" {' '            if false {'
+mutant pattern-again whole_styles_are_the_language_s_own date.rt 'DateFormat::new(locale, shared, calendar, pieces(pattern))' 'DateFormat::new(locale, shared, calendar, Vec::new())'
+mutant period-midnight parts_of_the_day_have_names date.rt '            if name == "midnight" {' '            if false {'
 mutant period-alone parts_of_the_day_have_names skeleton.rt "if let [Letter { letter: 'B', count }]" "if let [Letter { letter: 'Q', count }]"
 mutant range-fraction a_range_of_dates_says_once_what_both_have between.rt '(differs == Field::Fraction && fraction.is_some())' '(false)'
 mutant range-fraction-shown a_range_of_dates_says_once_what_both_have between.rt '        skeleton.letters.push(letter);' ''
-mutant range-day-once a_range_of_dates_says_once_what_both_have between.rt '        out.push(Piece::Text(String::from(own)));' '        return None;'
+mutant range-day-own a_range_of_dates_says_once_what_both_have between.rt ' days_of(patterns, pattern))' ' None)'
+mutant range-day-end a_range_of_dates_says_once_what_both_have between.rt '    if !own.is_empty() {' '    if false {'
 mutant zone-offset-pattern zones_are_named_by_time_place_or_offset skeleton.rt '            _ => -273,' '            _ => -257,'
 mutant date-seconds-between fields_are_written_by_the_nearest_pattern skeleton.rt "letters.push(Letter { letter: 's', count: 1 });" ''
 mutant number-scientific-word percentages_and_units_have_their_words number.rt 'let left_out: u32 = exponent.try_into().unwrap_or(0);' 'let left_out: u32 = if is_compact { exponent.try_into().unwrap_or(0) } else { 0 };'
 mutant number-small-word percentages_and_units_have_their_words number.rt '    if shaped.exponent >= 0 {' '    if true {'
 mutant range-ordinal plural_rules_look_at_what_is_written number.rt '            PluralKind::Ordinal => end,' '            PluralKind::Ordinal => plural::select_range(&self.locale, self.plural(kind, start), end),'
+
+for name in $only; do
+  [[ " ${names[*]} " == *" $name "* ]] || { echo "error: there is no defect $name" >&2; exit 1; }
+done
 
 status=0
 (cd "$work" && "$root/tools/bazel.sh" test --keep_going --jobs="${JOBS:-4}" --test_output=errors //...) > "$work/build.log" 2>&1 || status=$?
